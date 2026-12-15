@@ -1,4 +1,4 @@
-"""Download every model Hudson needs (none are kept in git).
+"""Download every model B.O.B. needs (none are kept in git).
 
 Run once after cloning:  uv run python -m assistant.setup_models
 - Kokoro model and voices           -> voices/kokoro/ (about 350 MB, GitHub thewh1teagle/kokoro-onnx)

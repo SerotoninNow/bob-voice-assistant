@@ -1,6 +1,6 @@
-# Hudson
+# B.O.B.
 
-A personal voice assistant for the desktop. Hudson listens for a wake word, transcribes your request locally, asks Claude for a short spoken answer, and reads it aloud, all from a Linux PC.
+A personal voice assistant for the desktop. B.O.B. listens for a wake word, transcribes your request locally, asks Claude for a short spoken answer, and reads it aloud, all from a Linux PC.
 
 | Part | What it uses |
 |---|---|

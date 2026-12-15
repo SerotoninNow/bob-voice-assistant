@@ -1,6 +1,6 @@
-# Hudson (voice assistant)
+# B.O.B. (voice assistant)
 
-The assistant is named Hudson. Code lives in the private GitHub repo `hudson-voice-assistant`. `.venv/`, `models/`, `voices/` and anything holding keys stay out of git; see README for re-downloading models.
+The assistant is named B.O.B. (spoken as the letters; renamed from Hudson on 2026-12-15). Nicknames Bob and Bobert. Code lives in the private GitHub repo `bob-voice-assistant` (renamed from `hudson-voice-assistant`). `.venv/`, `models/`, `voices/` and anything holding keys stay out of git; see README for re-downloading models.
 
 A voice-activated assistant that runs on my PC (CachyOS, Arch-based), uses Claude as the brain, and is also reachable from my phone. It's for my own everyday use, and something cool to show a friend.
 
@@ -80,4 +80,4 @@ Signed in with my Pro account, the SDK draws from my normal subscription limits 
 
 - **Which MCP servers does the assistant need, and how does each sign in?** See the stage 0 result under Status.
 - **Which microphone and speakers will it use?** Only the onboard analog ports are present now. The mic's input volume was 27% (-34 dB), with the room at about -30 to -38 dBFS. On 2026-12-15 it was raised to 80% (-5.8 dB) with `pactl set-source-volume`. The room level rose with it, to about -16 dBFS, so the background is probably noise picked up at or before the mic (a fan, hum, or the onboard input itself) rather than too little gain. Speech quieter than that background can't be detected or transcribed reliably; a USB or headset mic would be the next step if it still struggles. Transcription tests: `beam_size` 5 and volume normalisation made no consistent difference. Push-to-talk and hands-free both mute the mic while the assistant beeps or speaks, so it can't wake itself, but you also can't interrupt it. Interrupting ("barge-in") would need echo cancellation or headphones.
-- **What is the wake phrase?** Using stock "hey jarvis" for now. Other stock models: alexa, hey_mycroft, hey_rhasspy. A custom phrase needs its own trained openWakeWord model.
+- **Wake phrase: "hey bobert" (decided 2026-12-15), not trained yet.** Stock "hey jarvis" stays until a custom openWakeWord model is trained (next task). Check the current training process first; the official notebook targets a Colab GPU. Note that Whisper transcribes Kokoro's "Bobert" as "Boebert", so check how the synthetic training clips pronounce it.
