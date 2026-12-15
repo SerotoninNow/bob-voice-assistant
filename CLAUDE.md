@@ -6,7 +6,7 @@ A voice-activated assistant that runs on my PC (CachyOS, Arch-based), uses Claud
 
 ## Status
 
-Stages 0 to 2 are done (2026-12-15; stage 2 confirmed with a real voice). Stage 3 is done too: confirmed with a real voice after request detection was switched from loudness to Silero VAD plus a small loudness gate, and the mic's input volume was raised to 80%. Next is stage 4 (phone). The rest of the stack below is still a proposal. Check that each piece is still maintained and installs on CachyOS before committing to it.
+Stages 0 to 2 are done (2026-12-15; stage 2 confirmed with a real voice). Stage 3 is done too: confirmed with a real voice after request detection was switched from loudness to Silero VAD plus a small loudness gate, and the mic's input volume was raised to 80%. Stage 4 (phone) is on hold: see below. The rest of the stack below is still a proposal. Check that each piece is still maintained and installs on CachyOS before committing to it.
 
 Run:
 - Stage 3, hands-free: `uv run python -m assistant.handsfree` (say "hey jarvis", then the request; `VA_FOLLOWUP=1` listens a few seconds for a follow-up without the wake word).
@@ -35,7 +35,7 @@ Run:
 - GPU: AMD Radeon RX 9050 / 9060 XT (Navi 44). faster-whisper's GPU support is NVIDIA-only in practice, hence CPU first.
 - System Python is 3.14, which is too new for some of the pieces (onnxruntime, ctranslate2, openWakeWord). The project uses Python 3.12 in a `uv` environment (`pyproject.toml`, `.python-version`).
 - Audio: PipeWire, onboard analog input and output only. Use PipeWire echo cancellation or headphones so the mic doesn't hear the assistant.
-- Tailscale is installed but logged out.
+- Tailscale is installed but logged out; sign-in is blocked on the current network (see stage 4). Once connected, ufw will need `sudo ufw allow in on tailscale0` for the phone page.
 
 ## Build order
 
@@ -45,7 +45,7 @@ Get each stage working before starting the next.
 1. **Typed prompt, spoken reply.** Text in, Claude answers, Piper reads it aloud.
 2. **Microphone.** Push-to-talk on the PC, transcribed by faster-whisper.
 3. **Wake word.** Hands-free on the PC.
-4. **Phone.** Push-to-talk page over Tailscale. No always-on wake word on the phone.
+4. **Phone.** Push-to-talk page over Tailscale. No always-on wake word on the phone. **On hold (2026-12-15):** Tailscale can't sign in from this PC's current network. Its control server (`controlplane.tailscale.com`) times out over IPv4 while other HTTPS sites load, IPv6 has no route, and ufw's outgoing default isn't the cause. The network looks managed (the PC gets a public address), so it probably blocks Tailscale. Retry from a network that allows it (home, or test on a phone hotspot); don't work around the block, and don't expose the page publicly instead.
 
 ## Design constraints
 
