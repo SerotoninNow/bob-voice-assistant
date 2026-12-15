@@ -1,0 +1,20 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Downloaded models (re-fetch with: uv run python -m assistant.setup_models)
+models/
+voices/
+
+# Secrets and local config
+.env
+.env.*
+*.key
+*.pem
+.mcp.json
+.claude/settings.local.json
+
+# Recordings and scratch
+*.wav
+*.raw

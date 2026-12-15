@@ -1,0 +1,15 @@
+[project]
+name = "voice-assistant"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "claude-agent-sdk>=0.2.194",
+    "faster-whisper>=1.2.1",
+    "openwakeword>=0.6.0",
+    "piper-tts>=1.9.1",
+]
+
+[tool.uv]
+# openwakeword requires tflite-runtime on Linux, which has no Python 3.12 build.
+# We use its ONNX backend instead, so never install tflite-runtime.
+override-dependencies = ["tflite-runtime; python_version < '3.12'"]

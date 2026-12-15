@@ -1,0 +1,83 @@
+# Hudson (voice assistant)
+
+The assistant is named Hudson. Code lives in the private GitHub repo `hudson-voice-assistant`. `.venv/`, `models/`, `voices/` and anything holding keys stay out of git; see README for re-downloading models.
+
+A voice-activated assistant that runs on my PC (CachyOS, Arch-based), uses Claude as the brain, and is also reachable from my phone. It's for my own everyday use, and something cool to show a friend.
+
+## Status
+
+Stages 0 to 2 are done (2026-12-15; stage 2 confirmed with a real voice). Stage 3 is done too: confirmed with a real voice after request detection was switched from loudness to Silero VAD plus a small loudness gate, and the mic's input volume was raised to 80%. Next is stage 4 (phone). The rest of the stack below is still a proposal. Check that each piece is still maintained and installs on CachyOS before committing to it.
+
+Run:
+- Stage 3, hands-free: `uv run python -m assistant.handsfree` (say "hey jarvis", then the request; `VA_FOLLOWUP=1` listens a few seconds for a follow-up without the wake word).
+- Stage 2, push-to-talk: `uv run python -m assistant.ptt` (Enter to talk, Enter to stop, or type).
+- Stage 1, typed: `uv run python -m assistant.typed`.
+- Mic check: `uv run python -m assistant.miccheck` shows the live input level and whether the voice detector hears speech.
+- `VA_SHOW_COST=1` shows wake score, timing, room and speech level, and cost per turn.
+
+**Stage 0 result, corrected in stage 1:** claude.ai connectors do load in SDK sessions, but in the background: the first turn has none, and from the second turn on the session had 11 MCP servers and 117 tools, which matches the 11 claude.ai connectors in `claude mcp list` (Gmail, Calendar, Drive and the rest). `stage0_connector_test.py` runs only one turn, so it missed them. `allowed_tools=[]` and `tools=[]` do not keep them out. So:
+- The brain keeps every connector out with `strict_mcp_config=True`, `mcp_servers={}` and `ENABLE_CLAUDEAI_MCP_SERVERS=0`. Keep that. Add personal tools later only through an explicit `mcp_servers` entry plus a read-only `allowed_tools` list.
+- Using the claude.ai connectors themselves would mean letting all 11 in and trusting `allowed_tools` to filter them. Configuring only the needed servers directly is safer.
+
+## Proposed stack
+
+| Part | Candidate |
+|---|---|
+| Wake word | openWakeWord 0.6.0 (lightly maintained: last release Feb 2024, last commit Dec 2025), ONNX backend. Its Linux package demands `tflite-runtime`, which has no Python 3.12 build, so `pyproject.toml` pins Python 3.12 and overrides that dependency away. Stock `hey_jarvis` model in `models/wakeword/` (`VA_WAKEWORD`, threshold `VA_WAKE_THRESHOLD=0.5`). Request detection: a frame is speech when Silero VAD (the copy shipped with openWakeWord, `assistant/vad.py`) scores at least 0.3 (`VA_VAD_THRESHOLD`) and it is 3 dB above the room level (`VA_SPEECH_GATE_DB`, room = 20th percentile of the last 4 s); the request ends after 1.2 s without speech. Loudness alone failed in practice. Optional software boost `VA_MIC_GAIN`. Built: `assistant/wake.py`, `assistant/handsfree.py`, `MicStream` in `assistant/mic.py` |
+| Speech to text | faster-whisper 1.2.1 on the CPU, `small.en` int8 in `models/` (`VA_STT_MODEL=base.en` for speed). About 1.3 s for a 4 s command on the i5-10400F. whisper.cpp with Vulkan if that is too slow. Built: `assistant/stt.py` |
+| Microphone | `arecord`, 16 kHz mono from the default source; push-to-talk in the terminal. Built: `assistant/mic.py`, `assistant/ptt.py` |
+| Brain | Claude Agent SDK (Python), which bundles its own CLI. Built: `assistant/brain.py`, Haiku 5.5 by default (`VA_MODEL`), short spoken-style system prompt, no tools, thinking off |
+| Text to speech | Piper (`piper-tts`, OHF-Voice/piper1-gpl), voice `en_US-lessac-medium` in `voices/`, played with `aplay`. Built: `assistant/tts.py` |
+| Phone access | Small push-to-talk web page served from the PC, reached over Tailscale |
+
+## This PC
+
+- GPU: AMD Radeon RX 9050 / 9060 XT (Navi 44). faster-whisper's GPU support is NVIDIA-only in practice, hence CPU first.
+- System Python is 3.14, which is too new for some of the pieces (onnxruntime, ctranslate2, openWakeWord). The project uses Python 3.12 in a `uv` environment (`pyproject.toml`, `.python-version`).
+- Audio: PipeWire, onboard analog input and output only. Use PipeWire echo cancellation or headphones so the mic doesn't hear the assistant.
+- Tailscale is installed but logged out.
+
+## Build order
+
+Get each stage working before starting the next.
+
+0. **Connector test.** Find out which MCP tools are available in non-interactive mode: `stage0_connector_test.py`.
+1. **Typed prompt, spoken reply.** Text in, Claude answers, Piper reads it aloud.
+2. **Microphone.** Push-to-talk on the PC, transcribed by faster-whisper.
+3. **Wake word.** Hands-free on the PC.
+4. **Phone.** Push-to-talk page over Tailscale. No always-on wake word on the phone.
+
+## Design constraints
+
+- Keep the wake word, speech to text, brain, text to speech and phone parts as separate modules, so any one can be swapped.
+- Keep conversation context between turns, so follow-up questions work.
+- Ask Claude for short, speakable answers: no markdown, tables or code read aloud.
+- Keep lag low: stream the reply and speak it sentence by sentence.
+- The microphone must not trigger on the assistant's own voice.
+
+## Safety
+
+Anyone in the room can talk to this, so treat voice input as untrusted.
+
+- Allow only an explicit list of tools. Never use `--dangerously-skip-permissions`.
+- Start with read-only tools.
+- Require confirmation before anything is sent, deleted, bought or changed.
+- Personal tools (email, calendar) are meant for my own use, but don't read private details aloud by default. Add a "guest mode" with personal tools turned off for when someone else is around.
+- Never expose the phone page to the public internet. Tailscale only.
+- Keep keys and tokens out of git.
+
+## Cost
+
+Signed in with my Pro account, the SDK draws from my normal subscription limits at no extra charge (support article dated October 30, 2026: https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). The separate SDK credit announced for June 15, 2026 was paused, and the October monthly API credits are for Max, Ultra and Team, not Pro.
+
+- Never set `ANTHROPIC_API_KEY` for this project: the CLI may then bill per token to a Console account instead of using the plan.
+- Keep any "extra usage" option in the claude.ai account settings turned off.
+- The SDK's `total_cost_usd` is an estimate at API prices, not what the plan charges.
+- Default SDK settings are heavy: a one-word reply in stage 0 used about 15,700 input tokens on Opus, and once the claude.ai connectors joined, a turn used about 108,000. With the stage 1 brain settings a turn uses about 800 input tokens (estimate under $0.001), and the first sentence is ready to speak about 1.5 s after sending.
+
+## Open questions
+
+- **Which MCP servers does the assistant need, and how does each sign in?** See the stage 0 result under Status.
+- **Which microphone and speakers will it use?** Only the onboard analog ports are present now. The mic's input volume was 27% (-34 dB), with the room at about -30 to -38 dBFS. On 2026-12-15 it was raised to 80% (-5.8 dB) with `pactl set-source-volume`. The room level rose with it, to about -16 dBFS, so the background is probably noise picked up at or before the mic (a fan, hum, or the onboard input itself) rather than too little gain. Speech quieter than that background can't be detected or transcribed reliably; a USB or headset mic would be the next step if it still struggles. Transcription tests: `beam_size` 5 and volume normalisation made no consistent difference. Push-to-talk and hands-free both mute the mic while the assistant beeps or speaks, so it can't wake itself, but you also can't interrupt it. Interrupting ("barge-in") would need echo cancellation or headphones.
+- **Which voice?** `en_US-lessac-medium` works but sounds a bit stilted. To compare by ear with the same few sentences: Piper high-quality voices (`en_US-lessac-high`, `en_US-ryan-high`, `en_GB-cori-high`, `en_US-libritts_r-medium`), Piper's speed and variation settings, sending two sentences at a time instead of one, and Kokoro (newer local model, runs on CPU; check it's maintained and installs first). Cloud voices (ElevenLabs, OpenAI, Google) sound best but need an API key, cost extra and send replies off the PC: last resort.
+- **What is the wake phrase?** Using stock "hey jarvis" for now. Other stock models: alexa, hey_mycroft, hey_rhasspy. A custom phrase needs its own trained openWakeWord model.

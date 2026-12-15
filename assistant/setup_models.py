@@ -1,0 +1,43 @@
+"""Download every model Hudson needs (none are kept in git).
+
+Run once after cloning:  uv run python -m assistant.setup_models
+- Piper voice en_US-lessac-medium   -> voices/   (about 60 MB, Hugging Face rhasspy/piper-voices)
+- faster-whisper small.en           -> models/   (about 470 MB, Hugging Face Systran)
+- openWakeWord hey_jarvis + feature and VAD models -> models/wakeword/ (a few MB, GitHub releases)
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def main() -> None:
+    from .stt import DEFAULT_MODEL as STT_MODEL
+    from .tts import DEFAULT_VOICE, VOICES_DIR
+    from .wake import DEFAULT_WAKEWORD, WAKE_DIR
+
+    print(f"Piper voice {DEFAULT_VOICE}...")
+    subprocess.run([sys.executable, "-m", "piper_tts.download_voices",
+                    "--download-dir", str(VOICES_DIR), DEFAULT_VOICE], check=True)
+
+    print(f"faster-whisper {STT_MODEL}...")
+    from faster_whisper import WhisperModel
+    WhisperModel(STT_MODEL, device="cpu", compute_type="int8",
+                 download_root=str(ROOT / "models"))
+
+    print(f"openWakeWord {DEFAULT_WAKEWORD}...")
+    import openwakeword.utils
+    openwakeword.utils.download_models(
+        model_names=[DEFAULT_WAKEWORD.split("_v")[0]], target_directory=str(WAKE_DIR))
+    for f in WAKE_DIR.glob("*.tflite"):  # we use the ONNX versions only
+        f.unlink()
+
+    print("Done.")
+
+
+if __name__ == "__main__":
+    main()
