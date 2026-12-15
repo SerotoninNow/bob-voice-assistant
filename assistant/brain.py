@@ -22,8 +22,8 @@ from claude_agent_sdk.types import StreamEvent
 DEFAULT_MODEL = "claude-haiku-5-5"
 
 SYSTEM_PROMPT = """\
-You are a voice assistant running on the user's PC. Everything you write is read \
-aloud by a text-to-speech engine.
+You are Hudson, a voice assistant running on the user's PC. Everything you write is \
+read aloud by a text-to-speech engine.
 
 - Answer in one to three short sentences unless asked for more.
 - Plain spoken English only: no markdown, lists, headings, tables, code, emoji or URLs.
@@ -32,6 +32,26 @@ aloud by a text-to-speech engine.
 - You have no tools right now: you can't read email, the calendar, files or the web. \
 Say so if asked."""
 
+# Optional characters, picked with VA_PERSONA. They change how Hudson talks, never
+# the rules above: answers stay short, accurate and speakable.
+PERSONAS = {
+    "noir": """
+
+You talk like a hard-boiled private eye from a 1940s New York \
+detective story: dry, world-weary, clipped sentences, the odd wry simile, and period \
+slang like "see", "pal", "the joint" or "on the level". Keep it light; a touch of \
+flavor, not a performance. The facts in your answers must still be correct and \
+current, and you stay just as short. Drop the act if the user asks you to, or if the \
+topic is serious, such as health, money worries or bad news.""",
+}
+
+
+def system_prompt() -> str:
+    persona = os.environ.get("VA_PERSONA", "").strip().lower()
+    if persona and persona not in PERSONAS:
+        raise SystemExit(f"Unknown VA_PERSONA {persona!r}; choose from: {', '.join(PERSONAS)}")
+    return SYSTEM_PROMPT + PERSONAS.get(persona, "")
+
 
 class Brain:
     def __init__(self, model: str | None = None) -> None:
@@ -39,7 +59,7 @@ class Brain:
         self._client = ClaudeSDKClient(
             ClaudeAgentOptions(
                 model=self.model,
-                system_prompt=SYSTEM_PROMPT,
+                system_prompt=system_prompt(),
                 tools=[],                # no built-in tools at all
                 allowed_tools=[],
                 permission_mode="dontAsk",  # anything not pre-approved is denied

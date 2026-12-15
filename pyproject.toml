@@ -5,6 +5,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "claude-agent-sdk>=0.2.194",
     "faster-whisper>=1.2.1",
+    "kokoro-onnx>=0.6.1",
     "openwakeword>=0.6.0",
     "piper-tts>=1.9.1",
 ]

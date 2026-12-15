@@ -8,7 +8,7 @@ A personal voice assistant for the desktop. Hudson listens for a wake word, tran
 | Speech detection | Silero VAD |
 | Speech to text | faster-whisper `small.en`, on the CPU |
 | Brain | Claude Agent SDK, signed in with a Claude plan, no tools or connectors |
-| Text to speech | Piper, `en_US-lessac-medium` |
+| Text to speech | Kokoro (a fenrir and onyx blend) with a light robotic filter; Piper as a fallback |
 
 Built and tested on CachyOS with PipeWire. Design notes, decisions and open questions are in [CLAUDE.md](CLAUDE.md).
 
@@ -36,6 +36,7 @@ uv run python -m assistant.handsfree   # say "hey jarvis", then your request
 uv run python -m assistant.ptt         # push-to-talk: Enter to talk, Enter to stop
 uv run python -m assistant.typed       # type, hear the reply
 uv run python -m assistant.miccheck    # live mic level and speech detection
+uv run python -m assistant.voice_compare --round 2   # compare candidate voices
 ```
 
-Settings are environment variables: `VA_MODEL`, `VA_VOICE`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_MIC_GAIN`, `VA_FOLLOWUP=1`, and `VA_SHOW_COST=1` for timings and cost estimates.
+Settings are environment variables: `VA_MODEL`, `VA_TTS`, `VA_VOICE`, `VA_ROBOT`, `VA_PERSONA`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_MIC_GAIN`, `VA_FOLLOWUP=1`, and `VA_SHOW_COST=1` for timings and cost estimates.

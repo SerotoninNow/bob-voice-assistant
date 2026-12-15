@@ -1,6 +1,7 @@
 """Download every model Hudson needs (none are kept in git).
 
 Run once after cloning:  uv run python -m assistant.setup_models
+- Kokoro model and voices           -> voices/kokoro/ (about 350 MB, GitHub thewh1teagle/kokoro-onnx)
 - Piper voice en_US-lessac-medium   -> voices/   (about 60 MB, Hugging Face rhasspy/piper-voices)
 - faster-whisper small.en           -> models/   (about 470 MB, Hugging Face Systran)
 - openWakeWord hey_jarvis + feature and VAD models -> models/wakeword/ (a few MB, GitHub releases)
@@ -10,17 +11,26 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+KOKORO_RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
 
 
 def main() -> None:
     from .stt import DEFAULT_MODEL as STT_MODEL
-    from .tts import DEFAULT_VOICE, VOICES_DIR
+    from .tts import DEFAULT_VOICE, KOKORO_DIR, KOKORO_MODEL, KOKORO_VOICES, VOICES_DIR
     from .wake import DEFAULT_WAKEWORD, WAKE_DIR
 
-    print(f"Piper voice {DEFAULT_VOICE}...")
+    print("Kokoro model and voices...")
+    KOKORO_DIR.mkdir(parents=True, exist_ok=True)
+    for name in (KOKORO_MODEL, KOKORO_VOICES):
+        dest = KOKORO_DIR / name
+        if not dest.exists():
+            urllib.request.urlretrieve(f"{KOKORO_RELEASE}/{name}", dest)
+
+    print(f"Piper voice {DEFAULT_VOICE} (fallback, VA_TTS=piper)...")
     subprocess.run([sys.executable, "-m", "piper_tts.download_voices",
                     "--download-dir", str(VOICES_DIR), DEFAULT_VOICE], check=True)
 
