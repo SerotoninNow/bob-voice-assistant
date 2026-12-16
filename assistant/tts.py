@@ -7,7 +7,7 @@ and playback overlap with Claude still streaming the rest of the reply.
 Settings (environment):
   VA_TTS    kokoro (default) or piper
   VA_VOICE  Kokoro: a voice name, a blend "a:0.6+b:0.4", optional "@speed"
-            (default am_fenrir:0.6+am_onyx:0.4@0.92). Piper: a voice file name
+            (default am_fenrir:0.6+am_onyx:0.4@1.38). Piper: a voice file name
             in voices/ (default en_US-lessac-medium).
   VA_ROBOT  robotic filter strength, 0 to 1 (default 0.45; 0 = off)
 """
@@ -31,7 +31,7 @@ KOKORO_MODEL = "kokoro-v1.0.onnx"
 KOKORO_VOICES = "voices-v1.0.bin"
 
 DEFAULT_ENGINE = "kokoro"
-DEFAULT_KOKORO_VOICE = "am_fenrir:0.6+am_onyx:0.4@0.92"
+DEFAULT_KOKORO_VOICE = "am_fenrir:0.6+am_onyx:0.4@1.38"
 DEFAULT_PIPER_VOICE = "en_US-lessac-medium"
 DEFAULT_VOICE = DEFAULT_PIPER_VOICE  # the Piper voice setup_models fetches
 DEFAULT_ROBOT = 0.45

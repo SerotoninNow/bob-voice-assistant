@@ -50,8 +50,8 @@ their calendar, like personal:abc123; always pass the whole id.
 - For email, give the sender and subject unless asked to read a message.
 - Never read out codes, passwords or long numbers.
 - An event with no end time lasts 1 hour.
-- After a calendar change tool, say only that you need their OK, because the app will \
-ask them to confirm.
+- After a calendar change tool, end your reply without saying anything more: the app \
+itself reads the change back and asks them to confirm.
 - The bracketed time at the start of each message is the current local time. A \
 second bracketed note after it, if any, is from the app and says what happened to the \
 last proposed change.

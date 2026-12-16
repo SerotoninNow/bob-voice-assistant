@@ -25,8 +25,8 @@ from .google_auth import ACCOUNTS, DEFAULT_CALENDAR, SignInNeeded
 GUEST_MESSAGE = "Personal tools are off in guest mode."
 UNREACHABLE_MESSAGE = "I couldn't reach Google right now."
 NO_EMAIL_MESSAGE = "Email isn't set up."
-NOT_DONE = ("Not done yet. The app will read this change back to the user and ask for a yes; "
-            "just tell them you need their OK.")
+NOT_DONE = ("Not done yet. The app will read this change back to the user and ask for a yes. "
+            "Say nothing more in this reply.")
 REPLACED = " Only one change at a time; this replaced the earlier one."
 BAD_RANGE = "The end must be after the start. Nothing was proposed; try again with a later end."
 

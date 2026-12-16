@@ -56,28 +56,67 @@ def guest_command(text: str) -> bool | None:
     return None
 
 
+_BREAK = re.compile(r"\s*[,.;:!?-]+\s*(?:(?:and then|and|then)\s+)?|\s+(?:and then|and|then)\s+", re.I)
+
+
+def split_guest(text: str) -> tuple[bool | None, str]:
+    """A guest command at the start of the text, and the request after it.
+
+    "Guest mode off, what's on my calendar" gives (False, "what's on my calendar").
+    The command must be followed by punctuation, "and" or "then", so "guest mode
+    is it on" stays one request. A whole-text command gives (on/off, "").
+    """
+    whole = guest_command(text)
+    if whole is not None:
+        return whole, ""
+    words = list(re.finditer(r"[\w']+", text))
+    for k in range(len(words) - 1, 0, -1):  # longest command first
+        head = text[:words[k - 1].end()]
+        command = guest_command(head)
+        if command is None:
+            continue
+        gap = _BREAK.match(text, words[k - 1].end())
+        if gap and text[gap.end():].strip():
+            return command, text[gap.end():].strip()
+    return None, text
+
+
 def _input_tokens(usage: dict | None) -> int:
     u = usage or {}
     return sum(u.get(k) or 0 for k in
                ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
 
 
-async def turn(brain: Brain, speaker, text: str) -> None:
-    """Send one request to the brain and speak the reply sentence by sentence."""
+async def turn(brain: Brain, speaker, text: str, mute=None) -> None:
+    """Send one request to the brain and speak the reply sentence by sentence.
+
+    Once mute() is true (a calendar change was proposed), the rest of the reply is
+    neither printed nor spoken: the app's own read-back is the only thing said about it.
+    """
     splitter = SentenceSplitter()
     t0 = time.monotonic()
     first = None
-    print("Claude: ", end="", flush=True)
-    async for delta in brain.ask(text):
-        print(delta, end="", flush=True)
-        for sentence in splitter.feed(delta):
+    muted = False
+
+    def say(sentences):
+        nonlocal first
+        for sentence in sentences:
             if first is None:
                 first = time.monotonic() - t0
             speaker.say(sentence)
-    for sentence in splitter.flush():
-        if first is None:
-            first = time.monotonic() - t0
-        speaker.say(sentence)
+
+    print("Claude: ", end="", flush=True)
+    async for delta in brain.ask(text):
+        if muted:
+            continue
+        if mute is not None and mute():
+            muted = True
+            say(splitter.flush())  # said before the proposal, so it may be spoken
+            continue
+        print(delta, end="", flush=True)
+        say(splitter.feed(delta))
+    if not muted:
+        say(splitter.flush())
     speaker.end_reply()
     print()
     if os.environ.get("VA_SHOW_COST"):
@@ -136,7 +175,7 @@ class Conversation:
                 return False
             # Anything else is a new request.
 
-        guest = guest_command(text)
+        guest, rest = split_guest(text)
         if guest is not None:
             self.state.guest = guest
             print(f"  (guest mode {'on' if guest else 'off'})")
@@ -149,12 +188,15 @@ class Conversation:
                 except Exception:
                     print("  (could not restart the brain session)")
             await self._say(GUEST_ON_MESSAGE if guest else GUEST_OFF_MESSAGE)
+            if rest:
+                return await self.handle(rest)
             return False
 
         note, self.note = self.note, None
         prompt = time_prefix(datetime.now().astimezone()) + (f"{note} " if note else "") + text
         try:
-            await turn(self.brain, self.speaker, prompt)
+            await turn(self.brain, self.speaker, prompt,
+                       mute=lambda: self.state.pending is not None)
         except Exception:
             # A change proposed before the failure was never read back: drop it,
             # so a later "yes" can't make it.

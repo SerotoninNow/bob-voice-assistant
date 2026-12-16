@@ -399,3 +399,52 @@ def test_sign_in_lapse_on_yes_names_the_account():
     handle(conv, "hello")
     assert ("[The change failed: I need you to sign in to your school Google account again.] hello"
             in brain.prompts[-1])
+
+
+@pytest.mark.parametrize("text, rest", [
+    ("guest mode off, what is on my calendar", "what is on my calendar"),
+    ("Guest mode off. What's on my calendar tomorrow?", "What's on my calendar tomorrow?"),
+    ("bobert, turn off guest mode and what's on my calendar", "what's on my calendar"),
+    ("exit guest mode then check my email", "check my email"),
+])
+def test_guest_mode_off_then_a_request_does_both(text, rest):
+    conv, brain, speaker, state = setup(guest=True)
+    handle(conv, text)
+    assert state.guest is False
+    assert "Guest mode off." in speaker.said
+    assert len(brain.prompts) == 1 and brain.prompts[0].endswith(rest)
+
+
+def test_guest_mode_on_then_a_request_turns_it_on_first():
+    conv, brain, _, state = setup()
+    handle(conv, "guest mode, what's the weather like")
+    assert state.guest is True and brain.resets == 1
+    assert len(brain.prompts) == 1 and brain.prompts[0].endswith("what's the weather like")
+
+
+@pytest.mark.parametrize("text", ["guest mode is it on", "guest mode on my calendar please",
+                                  "guest modes are great"])
+def test_guest_command_needs_a_break_before_the_rest(text):
+    conv, brain, _, state = setup()
+    handle(conv, text)
+    assert state.guest is False and len(brain.prompts) == 1 and brain.prompts[0].endswith(text)
+
+
+class ChattyBrain(FakeBrain):
+    """Says something, proposes a change (as a tool call would), then keeps talking."""
+
+    async def ask(self, text):
+        self.prompts.append(text)
+        yield "Let me add that. "
+        self.state.pending = DENTIST
+        yield "I've proposed Dentist on your personal calendar. Please confirm when the app asks."
+
+
+def test_nothing_the_model_says_after_proposing_is_spoken():
+    state = ToolState(accounts={"school": FakeGoogle(), "personal": FakeGoogle()})
+    speaker = FakeSpeaker()
+    conv = Conversation(ChattyBrain(state), speaker, state)
+    assert handle(conv, "add dentist") is True
+    assert speaker.said[0] == "Let me add that."
+    assert not any("proposed" in s for s in speaker.said)
+    assert speaker.said[-1] == confirm_question(DENTIST)
