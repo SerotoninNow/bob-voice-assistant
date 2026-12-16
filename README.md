@@ -39,23 +39,25 @@ uv run python -m assistant.miccheck    # live mic level and speech detection
 uv run python -m assistant.voice_compare --round 2   # compare candidate voices
 ```
 
-B.O.B. can also use your Google account (see below):
-- Calendar: "What's on my calendar tomorrow?", "Am I free Thursday afternoon?".
-- Changing the calendar: "Add dentist on Friday at 3", "move it to 4", "delete that event". B.O.B. reads the change back ("Add Dentist, Friday 18 December, 3 to 4 pm? Say yes to confirm.") and only makes it if you answer with a plain yes. Anything else cancels it.
-- Email: "Any unread email?" gives senders and subjects. Ask for one message ("read the one from Sam") to hear its text. B.O.B. cannot send, delete or change email.
+B.O.B. can also use two Google accounts (see below): school (email and calendar) and personal (calendar only):
+- Calendar: "What's on my calendar tomorrow?", "Am I free Thursday afternoon?". Both calendars are listed together, each event tagged with its calendar; "what's on my school calendar" asks for one.
+- Changing the calendar: "Add dentist on Friday at 3", "move it to 4", "delete that event". New events go on the personal calendar unless you name the other ("add the exam to my school calendar"; `VA_DEFAULT_CALENDAR=school` changes the default). B.O.B. reads the change back ("Add Dentist to your personal calendar, Friday 18 December, 3 to 4 pm? Say yes to confirm.") and only makes it if you answer with a plain yes. Anything else cancels it.
+- Email (school account): "Any unread email?" gives senders and subjects. Ask for one message ("read the one from Sam") to hear its text. B.O.B. cannot send, delete or change email.
 - Guest mode: say "guest mode" to turn email and calendar off while someone else is around, and "guest mode off" to turn them back on. Turning it on also starts a fresh conversation, so earlier emails and events can't be asked about.
 
 After a reply, B.O.B. listens for 5 seconds for a follow-up without the wake word. `VA_FOLLOWUP=0` turns that off.
 
-Settings are environment variables: `VA_MODEL`, `VA_TTS`, `VA_VOICE`, `VA_ROBOT`, `VA_PERSONA`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_WAKE_REPLY` (said when woken, default "Yes, Serro?"; empty for a beep), `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_END_SILENCE` (seconds of quiet that end a request, default 1.2), `VA_MIC_GAIN`, `VA_FOLLOWUP` (follow-ups without the wake word, on by default; `0` turns it off), `VA_GUEST=1` (start in guest mode), `VA_CONFIG_DIR` (where the Google files live, default `~/.config/bob`), and `VA_SHOW_COST=1` for wake scores (near misses included), timings and cost estimates. `VA_WAKEWORD=hey_jarvis_v0.1` switches back to the stock wake word.
+Settings are environment variables: `VA_MODEL`, `VA_TTS`, `VA_VOICE`, `VA_ROBOT`, `VA_PERSONA`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_WAKE_REPLY` (said when woken, default "Yes, Serro?"; empty for a beep), `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_END_SILENCE` (seconds of quiet that end a request, default 1.2), `VA_MIC_GAIN`, `VA_FOLLOWUP` (follow-ups without the wake word, on by default; `0` turns it off), `VA_GUEST=1` (start in guest mode), `VA_DEFAULT_CALENDAR` (where new events go: `personal`, the default, or `school`), `VA_CONFIG_DIR` (where the Google files live, default `~/.config/bob`), and `VA_SHOW_COST=1` for wake scores (near misses included), timings and cost estimates. `VA_WAKEWORD=hey_jarvis_v0.1` switches back to the stock wake word.
 
 ## Google (email and calendar)
 
+B.O.B. uses two Google accounts: `school` (read-only Gmail and calendar events) and `personal` (calendar events only).
+
 One-time setup in the Google Cloud console (console.cloud.google.com):
 
-1. Create a project.
+1. Create a project, signed in with your personal account (schools often don't allow students to create projects).
 2. Enable the Gmail API and the Google Calendar API.
-3. Configure the OAuth consent screen (Google Auth Platform): app name, audience External, and add your own Google address as a test user.
+3. Configure the OAuth consent screen (Google Auth Platform): app name, audience External, and add both addresses, school and personal, as test users.
 4. Create an OAuth client of type "Desktop app" and download its JSON.
 5. Save it as `~/.config/bob/client_secret.json`:
 
@@ -65,15 +67,20 @@ One-time setup in the Google Cloud console (console.cloud.google.com):
    chmod 600 ~/.config/bob/client_secret.json
    ```
 
-6. Sign in once, in the browser window it opens:
+6. Sign in twice, once per account, choosing that account in the browser window it opens:
 
    ```bash
-   uv run python -m assistant.google_login
+   uv run python -m assistant.google_login school
+   uv run python -m assistant.google_login personal
    ```
 
-It asks only for read-only Gmail access and access to calendar events (not calendar settings or sharing). The sign-in token is saved as `~/.config/bob/google_token.json` (or in `VA_CONFIG_DIR`), never in the repo.
+   With no account name it prints the account names.
 
-While the Google project is in Testing mode, Google expires the sign-in after 7 days. Either run `google_login` again each week, or try publishing the app ("In production") for your own account; Google may refuse that for Gmail access. When the sign-in lapses, B.O.B. will tell you it needs you to sign in again. Run `google_login` again; B.O.B. picks up the new sign-in on its next Google request, with no restart needed.
+The school sign-in asks only for read-only Gmail access and access to calendar events (not calendar settings or sharing); the personal one asks only for calendar events. Each token is saved in `~/.config/bob/` (or `VA_CONFIG_DIR`) as `google_token_school.json` and `google_token_personal.json` (mode 600), never in the repo.
+
+A school admin may block third-party or unverified apps, or Gmail access. If so, the school sign-in fails and the personal calendar still works; B.O.B. lists the personal events and says the school account needs signing in.
+
+While the Google project is in Testing mode, Google expires the sign-in after 7 days. Either run `google_login` again for each account each week, or try publishing the app ("In production") for your own account; Google may refuse that for Gmail access. When a sign-in lapses, B.O.B. tells you which account ("I need you to sign in to your school Google account again."), and the other account keeps working. Run `google_login` for that account again; B.O.B. picks up the new sign-in on its next Google request, with no restart needed.
 
 ## Tests
 
