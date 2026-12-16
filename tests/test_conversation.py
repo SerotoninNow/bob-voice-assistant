@@ -231,3 +231,27 @@ def test_make_conversation_wires_state_and_guest(monkeypatch):
     assert conv.brain.model == "m" and conv.speaker is speaker
     monkeypatch.delenv("VA_GUEST")
     assert asyncio.run(go()).state.guest is False
+
+
+class FailingBrain(FakeBrain):
+    """Proposes a change, then the stream fails (SDK or network error)."""
+
+    async def ask(self, text):
+        self.prompts.append(text)
+        self.state.pending = DENTIST
+        yield "Let me"
+        raise RuntimeError("stream broke")
+
+
+def test_brain_error_after_proposal_clears_pending_and_is_spoken():
+    state = ToolState(google=FakeGoogle())
+    brain = FailingBrain(state)
+    speaker = FakeSpeaker()
+    conv = Conversation(brain, speaker, state)
+    assert handle(conv, "add dentist") is False
+    assert state.pending is None and not conv.awaiting
+    assert speaker.said[-1] == "Sorry, something went wrong. I didn't change anything."
+    assert confirm_question(DENTIST) not in speaker.said
+    brain.ask = FakeBrain(state).ask  # next turn works and proposes nothing
+    handle(conv, "yes")
+    assert state.google.calls == []

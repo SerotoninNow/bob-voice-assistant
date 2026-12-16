@@ -23,6 +23,7 @@ from .tools import UNREACHABLE_MESSAGE, ToolState
 
 GUEST_ON_MESSAGE = "Guest mode on. Email and calendar are off."
 GUEST_OFF_MESSAGE = "Guest mode off."
+ERROR_MESSAGE = "Sorry, something went wrong. I didn't change anything."
 _GUEST_ON = {"guest mode", "guest mode on"}
 _GUEST_OFF = {"guest mode off", "exit guest mode"}
 _LEADING_NAME = re.compile(r"^(?:b o b|bob)\s+")
@@ -128,7 +129,21 @@ class Conversation:
             await self._say(GUEST_ON_MESSAGE if guest else GUEST_OFF_MESSAGE)
             return False
 
-        await turn(self.brain, self.speaker, time_prefix(datetime.now().astimezone()) + text)
+        try:
+            await turn(self.brain, self.speaker, time_prefix(datetime.now().astimezone()) + text)
+        except Exception:
+            # A change proposed before the failure was never read back: drop it,
+            # so a later "yes" can't make it.
+            self.state.pending = None
+            print()
+            try:
+                await self._say(ERROR_MESSAGE)
+            except Exception:
+                pass  # the speaker itself failed; the message is printed
+            return False
+        except BaseException:
+            self.state.pending = None  # cancelled or Ctrl-C: never leave it set
+            raise
         self._mark()
         if self.state.pending is not None:
             await self._say(confirm_question(self.state.pending))
