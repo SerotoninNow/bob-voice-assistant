@@ -43,7 +43,7 @@ B.O.B. can also use your Google account (see below):
 - Calendar: "What's on my calendar tomorrow?", "Am I free Thursday afternoon?".
 - Changing the calendar: "Add dentist on Friday at 3", "move it to 4", "delete that event". B.O.B. reads the change back ("Add Dentist, Friday 18 December, 3 to 4 pm? Say yes to confirm.") and only makes it if you answer with a plain yes. Anything else cancels it.
 - Email: "Any unread email?" gives senders and subjects. Ask for one message ("read the one from Sam") to hear its text. B.O.B. cannot send, delete or change email.
-- Guest mode: say "guest mode" to turn email and calendar off while someone else is around, and "guest mode off" to turn them back on.
+- Guest mode: say "guest mode" to turn email and calendar off while someone else is around, and "guest mode off" to turn them back on. Turning it on also starts a fresh conversation, so earlier emails and events can't be asked about.
 
 After a reply, B.O.B. listens for 5 seconds for a follow-up without the wake word. `VA_FOLLOWUP=0` turns that off.
 
@@ -73,7 +73,7 @@ One-time setup in the Google Cloud console (console.cloud.google.com):
 
 It asks only for read-only Gmail access and access to calendar events (not calendar settings or sharing). The sign-in token is saved as `~/.config/bob/google_token.json` (or in `VA_CONFIG_DIR`), never in the repo.
 
-While the Google project is in Testing mode, Google expires the sign-in after 7 days. Either run `google_login` again each week, or try publishing the app ("In production") for your own account; Google may refuse that for Gmail access. When the sign-in lapses, B.O.B. says "I need you to sign in to Google again."
+While the Google project is in Testing mode, Google expires the sign-in after 7 days. Either run `google_login` again each week, or try publishing the app ("In production") for your own account; Google may refuse that for Gmail access. When the sign-in lapses, B.O.B. will tell you it needs you to sign in again. Run `google_login` again; B.O.B. picks up the new sign-in on its next Google request, with no restart needed.
 
 ## Tests
 
