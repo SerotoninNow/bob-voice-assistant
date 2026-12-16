@@ -12,6 +12,12 @@ _BULLET = re.compile(r"^\s*(?:[-•]|\d+[.)])\s+", re.MULTILINE)
 
 MIN_CHARS = 20  # don't send tiny fragments like "Hi." on their own unless at the end
 
+# The first piece of a reply may also end at a comma, semicolon, colon or dash, so the
+# voice can start sooner (Kokoro takes about 1 s per 30 characters on this CPU). Not a
+# comma before a digit, so "December 17, 2026" stays together.
+_FIRST_BOUNDARY = re.compile(r"""([,;:—–]+["')\]]*)\s+(?!\d)""")
+FIRST_MIN_CHARS = 6
+
 
 def clean(text: str) -> str:
     """Strip markdown that slipped through so it isn't read aloud."""
@@ -24,13 +30,20 @@ def clean(text: str) -> str:
 class SentenceSplitter:
     def __init__(self) -> None:
         self._buf = ""
+        self._first = True  # nothing emitted yet in this reply
 
     def feed(self, delta: str) -> list[str]:
         """Add streamed text; return any sentences that are now complete."""
         self._buf += delta
         out: list[str] = []
         start = 0
-        for m in _BOUNDARY.finditer(self._buf):
+        if self._first:
+            m = _FIRST_BOUNDARY.search(self._buf)
+            s = _BOUNDARY.search(self._buf)
+            if m and (not s or m.start() < s.start()) and len(self._buf[:m.end(1)].strip()) >= FIRST_MIN_CHARS:
+                out.append(self._buf[:m.end(1)])
+                start = m.end()
+        for m in _BOUNDARY.finditer(self._buf, start):
             candidate = self._buf[start:m.end(1)]
             if len(candidate.strip()) >= MIN_CHARS:
                 out.append(candidate)
@@ -40,7 +53,10 @@ class SentenceSplitter:
         if "\n\n" in self._buf:
             head, _, self._buf = self._buf.rpartition("\n\n")
             out.append(head)
-        return [s for s in (clean(x) for x in out) if s]
+        out = [s for s in (clean(x) for x in out) if s]
+        if out:
+            self._first = False
+        return out
 
     def flush(self) -> list[str]:
         """Return whatever is left at the end of the reply."""

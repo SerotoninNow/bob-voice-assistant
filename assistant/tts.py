@@ -18,6 +18,7 @@ import os
 import queue
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -93,13 +94,28 @@ class Speaker:
         self._q: queue.Queue = queue.Queue()
         self._idle = threading.Event()
         self._idle.set()
+        self.first_audio_at: float | None = None  # when the current reply's first audio started
         threading.Thread(target=self._run, daemon=True).start()
 
     def render(self, sentence: str) -> np.ndarray:
         """Synthesize one sentence with the filter applied (float32 mono)."""
         return robot(self.engine.synthesize(sentence), self.sample_rate, self.robot)
 
+    def prepare(self, text: str) -> bytes:
+        """Synthesize ahead of time, for a phrase played often (see play)."""
+        return self._pcm(self.render(text))
+
+    def play(self, pcm: bytes) -> None:
+        """Play prepared audio now. Blocks until played."""
+        self._open_player().communicate(pcm)
+
+    @staticmethod
+    def _pcm(audio: np.ndarray) -> bytes:
+        return (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
+
     def say(self, sentence: str) -> None:
+        if self._idle.is_set():
+            self.first_audio_at = None
         self._idle.clear()
         self._q.put(sentence)
 
@@ -138,10 +154,11 @@ class Speaker:
                 if self._q.empty():
                     self._idle.set()
                 continue
-            audio = self.render(item)
-            pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
+            pcm = self._pcm(self.render(item))
             if player is None:
                 player = self._open_player()
+                if self.first_audio_at is None:
+                    self.first_audio_at = time.monotonic()
             try:
                 player.stdin.write(pcm)
                 player.stdin.flush()

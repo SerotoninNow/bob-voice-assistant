@@ -39,4 +39,4 @@ uv run python -m assistant.miccheck    # live mic level and speech detection
 uv run python -m assistant.voice_compare --round 2   # compare candidate voices
 ```
 
-Settings are environment variables: `VA_MODEL`, `VA_TTS`, `VA_VOICE`, `VA_ROBOT`, `VA_PERSONA`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_MIC_GAIN`, `VA_FOLLOWUP=1`, and `VA_SHOW_COST=1` for wake scores (near misses included), timings and cost estimates. `VA_WAKEWORD=hey_jarvis_v0.1` switches back to the stock wake word.
+Settings are environment variables: `VA_MODEL`, `VA_TTS`, `VA_VOICE`, `VA_ROBOT`, `VA_PERSONA`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_WAKE_REPLY` (said when woken, default "Yes, Serro?"; empty for a beep), `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_END_SILENCE` (seconds of quiet that end a request, default 1.2), `VA_MIC_GAIN`, `VA_FOLLOWUP=1`, and `VA_SHOW_COST=1` for wake scores (near misses included), timings and cost estimates. `VA_WAKEWORD=hey_jarvis_v0.1` switches back to the stock wake word.
