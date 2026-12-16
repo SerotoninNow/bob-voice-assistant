@@ -1,7 +1,8 @@
 """Thin wrappers over the Google Calendar and Gmail APIs (read mail, edit events).
 
-Only the primary calendar and read-only mail. Any expired or revoked sign-in
-surfaces as SignInNeeded; a missing event or message as NotFound.
+One Google object per account (google_auth.ACCOUNTS). Only each account's
+primary calendar and read-only mail. Any expired or revoked sign-in surfaces as
+SignInNeeded naming the account; a missing event or message as NotFound.
 """
 
 from __future__ import annotations
@@ -117,9 +118,11 @@ def _find(part: dict, mime: str) -> str | None:
 
 
 class Google:
-    def __init__(self, credentials: Callable = google_auth.credentials,
+    def __init__(self, account: str, credentials: Callable | None = None,
                  calendar_service=None, gmail_service=None):
-        self._credentials = credentials
+        self.account = account
+        # Looked up at call time, so a test can stand in for google_auth.credentials.
+        self._credentials = credentials or (lambda: google_auth.credentials(account))
         self._calendar = calendar_service
         self._gmail = gmail_service
 
@@ -140,16 +143,17 @@ class Google:
         """Call fn(), mapping Google failures onto our exceptions."""
         try:
             return fn()
-        except SignInNeeded:
+        except SignInNeeded as e:
             self._forget_services()
+            e.account = self.account
             raise
         except RefreshError as e:
             self._forget_services()
-            raise SignInNeeded("Google sign-in expired or revoked") from e
+            raise SignInNeeded("Google sign-in expired or revoked", account=self.account) from e
         except HttpError as e:
             if e.resp.status == 401:
                 self._forget_services()
-                raise SignInNeeded("Google rejected the sign-in") from e
+                raise SignInNeeded("Google rejected the sign-in", account=self.account) from e
             if e.resp.status in (404, 410):
                 raise NotFound(str(e)) from e
             raise
@@ -188,7 +192,7 @@ class Google:
             calendarId="primary", eventId=event_id).execute())
 
     def search(self, query: str, max: int = 5) -> list[Mail]:
-        msgs = self._mail().users().messages()
+        msgs = self._run(lambda: self._mail().users().messages())
         resp = self._run(lambda: msgs.list(userId="me", q=query, maxResults=max).execute())
         out = []
         for ref in resp.get("messages", []):
@@ -202,7 +206,7 @@ class Google:
 
     def read(self, message_id: str) -> str:
         """Plain-text body (HTML stripped if that's all there is), at most 1,500 chars."""
-        msgs = self._mail().users().messages()
+        msgs = self._run(lambda: self._mail().users().messages())
         m = self._run(lambda: msgs.get(userId="me", id=message_id, format="full").execute())
         payload = m.get("payload", {})
         text = _find(payload, "text/plain")

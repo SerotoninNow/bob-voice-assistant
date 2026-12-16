@@ -49,7 +49,7 @@ class FakeResource:
 def make(results):
     calls = []
     res = FakeResource(calls, results)
-    google = Google(credentials=lambda: None, calendar_service=res, gmail_service=SimpleNamespace(
+    google = Google("school", credentials=lambda: None, calendar_service=res, gmail_service=SimpleNamespace(
         users=lambda: SimpleNamespace(messages=lambda: FakeResource(calls, results, "messages"))))
     return google, calls
 
@@ -132,9 +132,36 @@ def test_get_410_raises_NotFound():
 def test_refresh_error_from_api_raises_SignInNeeded():
     def bad():
         raise RefreshError("revoked")
-    g = Google(credentials=bad, calendar_service=None, gmail_service=None)
-    with pytest.raises(google_auth.SignInNeeded):
+    g = Google("personal", credentials=bad, calendar_service=None, gmail_service=None)
+    with pytest.raises(google_auth.SignInNeeded) as exc:
         g.events(datetime.now(timezone.utc), datetime.now(timezone.utc))
+    assert exc.value.account == "personal"
+
+
+def test_missing_token_inside_google_names_its_account():
+    def creds():
+        raise google_auth.SignInNeeded("no Google token saved")
+    with pytest.raises(google_auth.SignInNeeded) as exc:
+        Google("school", credentials=creds).events(datetime.now(timezone.utc), datetime.now(timezone.utc))
+    assert exc.value.account == "school"
+
+
+def test_401_names_the_google_objects_account():
+    g = Google("school", credentials=lambda: None,
+               calendar_service=FakeResource([], {"events.list": http_error(401)}))
+    with pytest.raises(google_auth.SignInNeeded) as exc:
+        g.events(datetime.now(timezone.utc), datetime.now(timezone.utc))
+    assert exc.value.account == "school"
+
+
+def test_default_credentials_are_the_accounts_own(cfg, monkeypatch):
+    seen = []
+    monkeypatch.setattr(google_auth, "credentials", lambda account: seen.append(account))
+    monkeypatch.setattr("assistant.google_api.build",
+                        lambda *a, **k: FakeResource([], {"events.list": {"items": []}}))
+    now = datetime.now(timezone.utc)
+    Google("personal").events(now, now)
+    assert seen == ["personal"]
 
 
 def test_search_returns_sender_subject_snippet():
@@ -197,41 +224,99 @@ def cfg(tmp_path, monkeypatch):
 
 
 def test_missing_token_raises_SignInNeeded(cfg):
-    with pytest.raises(google_auth.SignInNeeded):
-        google_auth.credentials()
+    with pytest.raises(google_auth.SignInNeeded) as exc:
+        google_auth.credentials("personal")
+    assert exc.value.account == "personal"
+
+
+def _token(scopes):
+    return json.dumps({
+        "token": "old", "refresh_token": "r", "client_id": "c", "client_secret": "s",
+        "token_uri": "https://oauth2.googleapis.com/token",
+        "scopes": scopes, "expiry": "2020-01-01T00:00:00Z"})
 
 
 def test_refresh_error_raises_SignInNeeded(cfg, monkeypatch):
-    (cfg / "google_token.json").write_text(json.dumps({
-        "token": "old", "refresh_token": "r", "client_id": "c", "client_secret": "s",
-        "token_uri": "https://oauth2.googleapis.com/token",
-        "scopes": google_auth.SCOPES, "expiry": "2020-01-01T00:00:00Z"}))
+    (cfg / "google_token_school.json").write_text(_token(google_auth.ACCOUNTS["school"].scopes))
     def boom(self, request):
         raise RefreshError("revoked")
     monkeypatch.setattr("google.oauth2.credentials.Credentials.refresh", boom)
-    with pytest.raises(google_auth.SignInNeeded):
-        google_auth.credentials()
+    with pytest.raises(google_auth.SignInNeeded) as exc:
+        google_auth.credentials("school")
+    assert exc.value.account == "school"
 
 
 def test_valid_token_refreshed_and_saved_mode_600(cfg, monkeypatch):
-    path = cfg / "google_token.json"
-    path.write_text(json.dumps({
-        "token": "old", "refresh_token": "r", "client_id": "c", "client_secret": "s",
-        "token_uri": "https://oauth2.googleapis.com/token",
-        "scopes": google_auth.SCOPES, "expiry": "2020-01-01T00:00:00Z"}))
+    path = cfg / "google_token_personal.json"
+    path.write_text(_token(google_auth.ACCOUNTS["personal"].scopes))
     def ok(self, request):
         self.token = "new"
     monkeypatch.setattr("google.oauth2.credentials.Credentials.refresh", ok)
-    creds = google_auth.credentials()
+    creds = google_auth.credentials("personal")
     assert creds.token == "new"
     assert json.loads(path.read_text())["token"] == "new"
     assert path.stat().st_mode & 0o777 == 0o600
 
 
-def test_scopes_exact():
-    assert google_auth.SCOPES == [
-        "https://www.googleapis.com/auth/gmail.readonly",
-        "https://www.googleapis.com/auth/calendar.events"]
+GMAIL = "https://www.googleapis.com/auth/gmail.readonly"
+CAL = "https://www.googleapis.com/auth/calendar.events"
+
+
+def test_accounts_and_scopes_exact():
+    assert list(google_auth.ACCOUNTS) == ["school", "personal"]
+    assert google_auth.ACCOUNTS["school"].scopes == [GMAIL, CAL]
+    assert google_auth.ACCOUNTS["personal"].scopes == [CAL]  # never email
+    assert google_auth.ACCOUNTS["school"].email is True
+    assert google_auth.ACCOUNTS["personal"].email is False
+
+
+def test_token_file_per_account(cfg):
+    assert google_auth.token_path("school") == cfg / "google_token_school.json"
+    assert google_auth.token_path("personal") == cfg / "google_token_personal.json"
+    assert google_auth.client_secret_path() == cfg / "client_secret.json"
+
+
+def test_one_accounts_token_does_not_sign_in_the_other(cfg):
+    (cfg / "google_token_school.json").write_text(_token(google_auth.ACCOUNTS["school"].scopes))
+    with pytest.raises(google_auth.SignInNeeded):
+        google_auth.credentials("personal")
+
+
+class FakeFlow:
+    made = []
+
+    def __init__(self, scopes):
+        self.scopes = scopes
+        self.kwargs = None
+
+    @classmethod
+    def from_client_secrets_file(cls, path, scopes):
+        flow = cls(list(scopes))
+        cls.made.append(flow)
+        return flow
+
+    def run_local_server(self, **kwargs):
+        self.kwargs = kwargs
+        return SimpleNamespace(to_json=lambda: json.dumps({"token": "t", "scopes": self.scopes}))
+
+
+@pytest.mark.parametrize("account,scopes", [("school", [GMAIL, CAL]), ("personal", [CAL])])
+def test_login_requests_only_that_accounts_scopes(cfg, monkeypatch, account, scopes):
+    (cfg / "client_secret.json").write_text("{}")
+    FakeFlow.made = []
+    monkeypatch.setattr(google_auth, "InstalledAppFlow", FakeFlow)
+    google_auth.login(account)
+    assert FakeFlow.made[0].scopes == scopes
+    path = cfg / f"google_token_{account}.json"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert json.loads(path.read_text())["scopes"] == scopes
+    other = "personal" if account == "school" else "school"
+    assert not (cfg / f"google_token_{other}.json").exists()
+
+
+def test_login_unknown_account_raises(cfg):
+    with pytest.raises(KeyError):
+        google_auth.login("work")
 
 
 @pytest.mark.parametrize("html", [
@@ -292,7 +377,7 @@ def _fresh_build_setup(monkeypatch, first_error):
         return FakeResource([], {"events.list": result})
 
     monkeypatch.setattr("assistant.google_api.build", fake_build)
-    return Google(credentials=credentials), built
+    return Google("school", credentials=credentials), built
 
 
 @pytest.mark.parametrize("error", [RefreshError("revoked"), http_error(401)])
@@ -309,7 +394,27 @@ def test_after_sign_in_lapses_next_call_uses_fresh_credentials(monkeypatch, erro
 def test_google_login_without_client_secret_says_where_to_put_it(cfg, capsys):
     from assistant import google_login
     with pytest.raises(SystemExit) as exc:
-        google_login.main()
+        google_login.main(["school"])
     assert exc.value.code != 0
     msg = str(exc.value.code)
     assert str(google_auth.client_secret_path()) in msg and "Traceback" not in msg
+
+
+@pytest.mark.parametrize("argv", [[], ["work"], ["school", "personal"]])
+def test_google_login_without_a_known_account_lists_the_names(cfg, argv):
+    from assistant import google_login
+    with pytest.raises(SystemExit) as exc:
+        google_login.main(argv)
+    msg = str(exc.value.code)
+    assert exc.value.code != 0
+    assert "school" in msg and "personal" in msg and "Traceback" not in msg
+    assert list(cfg.iterdir()) == []
+
+
+def test_google_login_signs_in_the_named_account(cfg, monkeypatch, capsys):
+    from assistant import google_login
+    seen = []
+    monkeypatch.setattr(google_auth, "login", seen.append)
+    google_login.main(["personal"])
+    assert seen == ["personal"]
+    assert "google_token_personal.json" in capsys.readouterr().out
