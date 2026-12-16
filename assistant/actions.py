@@ -115,16 +115,36 @@ def done_message(p: Pending) -> str:
     return f"{_phrase(p, verb)}."
 
 
-def execute(p: Pending, google: Google) -> str:
+CANCEL_NOTE = "[The user cancelled the proposed change; nothing was changed.]"
+
+
+def done_note(p: Pending) -> str:
+    """What the app did, for the brain's next request (its context still says "Not done yet")."""
+    verb = {"add": "added", "move": "moved", "delete": "deleted"}[p.kind]
+    ref = f" (event id {p.event_id})" if p.event_id else ""
+    # Brackets in an outside title must not look like the end of the app's note.
+    return "[The app " + re.sub(r"[\[\]<>]", " ", f"{_phrase(p, verb)}{ref}") + ".]"
+
+
+def failed_note(message: str) -> str:
+    return f"[The change failed: {message}]"
+
+
+def execute(p: Pending, google: Google) -> tuple[str, bool]:
+    """Make the change. Returns what to say and whether it was made.
+
+    For an add, the new event's id is stored on p.event_id.
+    """
     try:
         if p.kind == "add":
-            google.add(p.title, p.start, p.end, p.location)
+            ev = google.add(p.title, p.start, p.end, p.location)
+            p.event_id = getattr(ev, "id", None)
         elif p.kind == "move":
             google.move(p.event_id, p.start, p.end)
         else:
             google.delete(p.event_id)
     except NotFound:
-        return "I couldn't find that event."
+        return "I couldn't find that event.", False
     except SignInNeeded:
-        return "I need you to sign in to Google again."
-    return done_message(p)
+        return "I need you to sign in to Google again.", False
+    return done_message(p), True

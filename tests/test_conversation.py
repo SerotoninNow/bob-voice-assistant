@@ -1,6 +1,7 @@
 import asyncio
 import re
 from datetime import datetime
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -23,6 +24,7 @@ class FakeGoogle:
         self.calls.append(("add", title, start, end))
         if self.error:
             raise self.error
+        return SimpleNamespace(id="ev9")
 
 
 class FakeBrain:
@@ -35,6 +37,10 @@ class FakeBrain:
         self.prompts = []
         self.last_cost_usd = 0.0
         self.last_usage = None
+        self.resets = 0
+
+    async def reset(self):
+        self.resets += 1
 
     async def ask(self, text):
         self.prompts.append(text)
@@ -255,3 +261,104 @@ def test_brain_error_after_proposal_clears_pending_and_is_spoken():
     brain.ask = FakeBrain(state).ask  # next turn works and proposes nothing
     handle(conv, "yes")
     assert state.google.calls == []
+
+
+PREFIX = r"\[\w{3} \d{1,2} \w{3} \d{4}, \d\d:\d\d \S+\] "
+
+
+def test_brain_learns_a_change_was_made():
+    conv, brain, _, _ = setup()
+    handle(conv, "add dentist friday at 3")
+    handle(conv, "yes")
+    handle(conv, "move it to 4")
+    assert re.fullmatch(PREFIX + re.escape(
+        "[The app added Dentist, Friday 18 December, 3 to 4 pm (event id ev9).] move it to 4"),
+        brain.prompts[-1])
+    handle(conv, "thanks")
+    assert "[The app" not in brain.prompts[-1]  # told once only
+
+
+def test_brain_learns_a_change_was_cancelled():
+    conv, brain, _, _ = setup()
+    handle(conv, "add dentist")
+    handle(conv, "no")
+    handle(conv, "what's next")
+    assert re.fullmatch(PREFIX + re.escape(
+        "[The user cancelled the proposed change; nothing was changed.] what's next"), brain.prompts[-1])
+
+
+def test_other_answer_carries_the_cancel_note():
+    conv, brain, _, _ = setup()
+    handle(conv, "add dentist")
+    handle(conv, "yes but make it 4")
+    assert re.fullmatch(PREFIX + re.escape(
+        "[The user cancelled the proposed change; nothing was changed.] yes but make it 4"), brain.prompts[-1])
+
+
+def test_silence_cancel_is_noted():
+    conv, brain, _, _ = setup()
+    handle(conv, "add dentist")
+    asyncio.run(conv.no_answer())
+    handle(conv, "hello")
+    assert "[The user cancelled the proposed change; nothing was changed.] hello" in brain.prompts[-1]
+
+
+def test_brain_learns_a_change_failed():
+    conv, brain, _, _ = setup(error=NotFound("e1"))
+    handle(conv, "add dentist")
+    handle(conv, "yes")
+    handle(conv, "hello")
+    assert "[The change failed: I couldn't find that event.] hello" in brain.prompts[-1]
+
+
+def test_guest_mode_on_starts_a_fresh_brain_session():
+    conv, brain, _, state = setup()
+    handle(conv, "what's in my email")
+    handle(conv, "guest mode")
+    assert brain.resets == 1 and state.guest is True
+    assert conv.state is state  # same ToolState
+
+
+def test_guest_mode_on_drops_an_outcome_note():
+    conv, brain, _, _ = setup()
+    handle(conv, "add dentist")
+    handle(conv, "yes")
+    handle(conv, "guest mode")
+    handle(conv, "hello")
+    assert "[The app" not in brain.prompts[-1]
+
+
+@pytest.mark.parametrize("text", ["Bobert, guest mode", "guest mode please", "turn on guest mode",
+                                  "switch to guest mode", "enable guest mode", "Hey B.O.B., guest mode.",
+                                  "Please turn on guest mode.", "bob, turn guest mode on"])
+def test_guest_mode_on_phrases(text):
+    conv, brain, _, state = setup()
+    handle(conv, text)
+    assert state.guest is True and brain.prompts == []
+
+
+@pytest.mark.parametrize("text", ["turn off guest mode", "disable guest mode", "exit guest mode",
+                                  "Bobert, guest mode off please", "B.O.B. turn guest mode off"])
+def test_guest_mode_off_phrases(text):
+    conv, brain, _, state = setup(guest=True)
+    handle(conv, text)
+    assert state.guest is False and brain.prompts == []
+
+
+@pytest.mark.parametrize("text", ["what is guest mode", "is guest mode on", "bobert what is guest mode",
+                                  "how do I turn on guest mode"])
+def test_guest_mode_questions_go_to_the_brain(text):
+    conv, brain, _, state = setup()
+    handle(conv, text)
+    assert state.guest is False and len(brain.prompts) == 1
+
+
+def test_brain_learns_a_change_dropped_after_an_error():
+    state = ToolState(google=FakeGoogle())
+    brain = FailingBrain(state)
+    conv = Conversation(brain, FakeSpeaker(), state)
+    handle(conv, "add dentist")
+    working = FakeBrain(state)
+    brain.ask = working.ask
+    handle(conv, "hello")
+    assert "[The proposed change was dropped after an error; nothing was changed.] hello" in working.prompts[-1]

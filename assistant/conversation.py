@@ -3,7 +3,9 @@
 It sends requests to the brain with the current time in front, and handles what
 the model must not: a calendar change the model proposed (a Pending on the
 ToolState) is read back by the app itself and made only after a plain yes.
-Guest-mode commands are handled here too, without the brain.
+The brain is told what became of that change with its next request. Guest-mode
+commands are handled here too, without the brain; turning guest mode on starts a
+fresh brain session so earlier emails and events are forgotten.
 """
 
 from __future__ import annotations
@@ -15,7 +17,8 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-from .actions import CANCEL_MESSAGE, confirm_question, execute, is_no, is_yes
+from .actions import (CANCEL_MESSAGE, CANCEL_NOTE, confirm_question, done_note, execute,
+                      failed_note, is_no, is_yes)
 from .brain import Brain
 from .google_api import Google
 from .sentences import SentenceSplitter
@@ -24,9 +27,15 @@ from .tools import UNREACHABLE_MESSAGE, ToolState
 GUEST_ON_MESSAGE = "Guest mode on. Email and calendar are off."
 GUEST_OFF_MESSAGE = "Guest mode off."
 ERROR_MESSAGE = "Sorry, something went wrong. I didn't change anything."
-_GUEST_ON = {"guest mode", "guest mode on"}
-_GUEST_OFF = {"guest mode off", "exit guest mode"}
-_LEADING_NAME = re.compile(r"^(?:b o b|bob)\s+")
+DROPPED_NOTE = "[The proposed change was dropped after an error; nothing was changed.]"
+# Matched on lower-case words with punctuation removed ("B.O.B." becomes "b o b"):
+# an optional "hey" and name, an optional "please", the command, an optional "please".
+_LEAD = r"(?:hey )?(?:(?:b o b|bob|bobert) )?(?:please )?"
+_GUEST_ON = re.compile(
+    _LEAD + r"(?:(?:(?:turn on|switch to|switch on|enable) )?guest mode(?: on)?|turn guest mode on)(?: please)?")
+_GUEST_OFF = re.compile(
+    _LEAD + r"(?:guest mode off|(?:turn off|switch off|disable|exit|leave) guest mode|turn guest mode off)"
+    r"(?: please)?")
 
 
 def time_prefix(now: datetime) -> str:
@@ -39,10 +48,9 @@ def time_prefix(now: datetime) -> str:
 def guest_command(text: str) -> bool | None:
     """True for a guest-mode-on command, False for off, None if it is neither."""
     words = " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
-    words = _LEADING_NAME.sub("", words)
-    if words in _GUEST_ON:
+    if _GUEST_ON.fullmatch(words):
         return True
-    if words in _GUEST_OFF:
+    if _GUEST_OFF.fullmatch(words):
         return False
     return None
 
@@ -86,6 +94,9 @@ class Conversation:
         # When B.O.B. started talking in the last handle() (speaker.first_audio_at
         # of its first spoken part), for the hands-free timing line.
         self.started_talking_at: float | None = None
+        # What became of the last proposed change, told to the brain with the next
+        # request (its own context still says "Not done yet").
+        self.note: str | None = None
 
     @property
     def awaiting(self) -> bool:
@@ -112,11 +123,13 @@ class Conversation:
             self.state.pending = None
             if is_yes(text):
                 try:
-                    message = await asyncio.to_thread(execute, pending, self.state.google)
+                    message, ok = await asyncio.to_thread(execute, pending, self.state.google)
                 except Exception:
-                    message = UNREACHABLE_MESSAGE
+                    message, ok = UNREACHABLE_MESSAGE, False
+                self.note = done_note(pending) if ok else failed_note(message)
                 await self._say(message)
                 return False
+            self.note = CANCEL_NOTE
             await self._say(CANCEL_MESSAGE)
             if is_no(text):
                 return False
@@ -126,14 +139,26 @@ class Conversation:
         if guest is not None:
             self.state.guest = guest
             print(f"  (guest mode {'on' if guest else 'off'})")
+            if guest:
+                # Forget earlier emails and events: a guest must not be able to ask
+                # about them. Same ToolState, so the tools stay blocked.
+                self.note = None
+                try:
+                    await self.brain.reset()
+                except Exception:
+                    print("  (could not restart the brain session)")
             await self._say(GUEST_ON_MESSAGE if guest else GUEST_OFF_MESSAGE)
             return False
 
+        note, self.note = self.note, None
+        prompt = time_prefix(datetime.now().astimezone()) + (f"{note} " if note else "") + text
         try:
-            await turn(self.brain, self.speaker, time_prefix(datetime.now().astimezone()) + text)
+            await turn(self.brain, self.speaker, prompt)
         except Exception:
             # A change proposed before the failure was never read back: drop it,
             # so a later "yes" can't make it.
+            if self.state.pending is not None:
+                self.note = DROPPED_NOTE
             self.state.pending = None
             print()
             try:
@@ -153,6 +178,7 @@ class Conversation:
     async def no_answer(self) -> None:
         """No answer came to a confirmation question: cancel the change."""
         self.state.pending = None
+        self.note = CANCEL_NOTE
         await self._say(CANCEL_MESSAGE)
 
 

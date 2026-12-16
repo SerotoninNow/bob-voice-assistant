@@ -217,3 +217,96 @@ def test_delete_of_zero_length_event_is_still_proposed():
     g.get = lambda eid: Event("e1", "Reminder", datetime(2026, 12, 18, 15), datetime(2026, 12, 18, 15), False)
     assert "Not done yet" in run(tools, "calendar_delete")
     assert state.pending.kind == "delete"
+
+
+class FakeSDKClient:
+    """Stands in for ClaudeSDKClient: never starts the CLI."""
+
+    made = []
+
+    def __init__(self, options):
+        self.options = options
+        self.connected = False
+        self.messages = []
+        FakeSDKClient.made.append(self)
+
+    async def connect(self):
+        self.connected = True
+
+    async def disconnect(self):
+        self.connected = False
+
+    async def query(self, text):
+        pass
+
+    async def receive_response(self):
+        for m in self.messages:
+            yield m
+
+
+def _text_stream(*blocks):
+    """Stream events for text blocks, with a tool call between each pair."""
+    from claude_agent_sdk.types import StreamEvent
+
+    def ev(e):
+        return StreamEvent(uuid="u", session_id="s", event=e)
+    out = []
+    for i, text in enumerate(blocks):
+        if i:
+            out.append(ev({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use"}}))
+            out.append(ev({"type": "message_start", "message": {}}))
+        out.append(ev({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}))
+        out.append(ev({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}))
+    return out
+
+
+def test_brain_separates_text_before_and_after_a_tool_call(monkeypatch):
+    import assistant.brain as brain_mod
+    from assistant.sentences import SentenceSplitter
+    monkeypatch.setattr(brain_mod, "ClaudeSDKClient", FakeSDKClient)
+    brain = brain_mod.Brain(state=ToolState(google=FakeGoogle()))
+    brain._client.messages = _text_stream("Let me check.", "You have two events.")
+
+    async def collect():
+        return [d async for d in brain.ask("hi")]
+    text = "".join(asyncio.run(collect()))
+    assert "check.You" not in text
+    sp = SentenceSplitter()
+    assert " ".join(sp.feed(text) + sp.flush()) == "Let me check. You have two events."
+
+
+def test_brain_fallback_separates_text_blocks(monkeypatch):
+    import assistant.brain as brain_mod
+    from claude_agent_sdk import AssistantMessage, TextBlock
+    monkeypatch.setattr(brain_mod, "ClaudeSDKClient", FakeSDKClient)
+    brain = brain_mod.Brain()
+    brain._client.messages = [AssistantMessage([TextBlock("Let me check.")], model="m"),
+                              AssistantMessage([TextBlock("Done.")], model="m")]
+
+    async def collect():
+        return [d async for d in brain.ask("hi")]
+    assert "check.Done" not in "".join(asyncio.run(collect()))
+
+
+def test_brain_reset_starts_a_fresh_session_with_the_same_tools(monkeypatch):
+    import assistant.brain as brain_mod
+    monkeypatch.setattr(brain_mod, "ClaudeSDKClient", FakeSDKClient)
+    state = ToolState(google=FakeGoogle())
+
+    async def go():
+        async with brain_mod.Brain(state=state) as brain:
+            old = brain._client
+            await brain.reset()
+            return old, brain._client
+    old, new = asyncio.run(go())
+    assert old is not new and old.connected is False
+    assert list(new.options.mcp_servers) == ["bob"]
+    assert new.options.allowed_tools == [f"mcp__bob__{n}" for n in NAMES]
+    assert new.options.strict_mcp_config is True and new.options.setting_sources == []
+
+
+def test_system_prompt_mentions_guest_mode_and_calendar_text():
+    from assistant.brain import system_prompt
+    p = system_prompt(tools=True)
+    assert "You cannot switch guest mode yourself" in p
+    assert "calendar" in p.lower() and "untrusted" in p.lower()

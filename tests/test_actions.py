@@ -3,7 +3,7 @@ from datetime import date, datetime
 import pytest
 
 from assistant.actions import Pending, confirm_question, done_message, execute, is_no, is_yes, say_time
-from assistant.google_api import NotFound
+from assistant.google_api import Event, NotFound
 from assistant.google_auth import SignInNeeded
 
 
@@ -74,6 +74,7 @@ class FakeGoogle:
 
     def add(self, *a):
         self._do("add", *a)
+        return Event("new1", a[0], a[1], a[2], False)
 
     def move(self, *a):
         self._do("move", *a)
@@ -85,25 +86,28 @@ class FakeGoogle:
 def test_execute_add_calls_google_and_reports():
     g = FakeGoogle()
     p = dentist(location="Main St")
-    assert execute(p, g) == "Added Dentist, Friday 18 December, 3 to 4 pm."
+    assert execute(p, g) == ("Added Dentist, Friday 18 December, 3 to 4 pm.", True)
     assert g.calls == [("add", "Dentist", p.start, p.end, "Main St")]
+    assert p.event_id == "new1"  # so the brain can be told the new event's id
 
 
 def test_execute_move_and_delete():
     g = FakeGoogle()
     p = dentist(kind="move", event_id="e1")
-    assert execute(p, g).startswith("Moved")
-    assert execute(dentist(kind="delete", event_id="e1"), g).startswith("Deleted")
+    assert execute(p, g)[0].startswith("Moved")
+    assert execute(dentist(kind="delete", event_id="e1"), g)[0].startswith("Deleted")
     assert g.calls[0] == ("move", "e1", p.start, p.end)
     assert g.calls[1] == ("delete", "e1")
 
 
 def test_execute_not_found_is_spoken():
-    assert execute(dentist(kind="delete", event_id="x"), FakeGoogle(NotFound())) == "I couldn't find that event."
+    assert execute(dentist(kind="delete", event_id="x"), FakeGoogle(NotFound())) == (
+        "I couldn't find that event.", False)
 
 
 def test_execute_sign_in_needed_is_spoken():
-    assert execute(dentist(), FakeGoogle(SignInNeeded())) == "I need you to sign in to Google again."
+    assert execute(dentist(), FakeGoogle(SignInNeeded())) == (
+        "I need you to sign in to Google again.", False)
 
 
 def test_read_back_speaks_end_day_when_it_differs():
