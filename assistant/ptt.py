@@ -5,7 +5,10 @@ The mic is only open while you hold the turn, never while the assistant speaks,
 so it can't hear its own voice.
 
 Run:  uv run python -m assistant.ptt
-Options (environment): VA_MODEL, VA_VOICE, VA_STT_MODEL (default small.en), VA_SHOW_COST=1
+Options (environment): VA_MODEL, VA_VOICE, VA_STT_MODEL (default small.en), VA_SHOW_COST=1,
+  VA_GUEST=1 (start in guest mode: email and calendar off)
+A proposed calendar change is read back; the next thing you say or type answers it
+(a plain yes makes the change, anything else cancels it).
 Type 'quit' or press Ctrl-D to stop.
 """
 
@@ -15,11 +18,10 @@ import asyncio
 import os
 import time
 
-from .brain import Brain
+from .conversation import make_conversation
 from .mic import Recorder, level_db
 from .stt import Transcriber
 from .tts import Speaker
-from .typed import turn
 
 
 async def main() -> None:
@@ -29,12 +31,14 @@ async def main() -> None:
     recorder = Recorder()
     show = bool(os.environ.get("VA_SHOW_COST"))
 
-    async with Brain() as brain:
-        print(f"Ready (brain {brain.model}, speech-to-text {transcriber.model_name}).")
+    async with make_conversation(speaker) as conv:
+        guest = ", guest mode" if conv.state.guest else ""
+        print(f"Ready (brain {conv.brain.model}, speech-to-text {transcriber.model_name}{guest}).")
         print("Press Enter to talk, Enter again to stop. Or type a message. 'quit' to stop.")
         while True:
             try:
-                line = (await asyncio.to_thread(input, "\n[Enter = talk] ")).strip()
+                prompt = "\n[Enter = answer yes or no] " if conv.awaiting else "\n[Enter = talk] "
+                line = (await asyncio.to_thread(input, prompt)).strip()
             except EOFError:
                 break
             if line.lower() in {"quit", "exit"}:
@@ -60,7 +64,7 @@ async def main() -> None:
                     continue
                 print(f"You said: {text}")
 
-            await turn(brain, speaker, text)
+            await conv.handle(text)
 
 
 if __name__ == "__main__":

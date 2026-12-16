@@ -1,9 +1,13 @@
 """Stage 3: hands-free. Say the wake word, then your request.
 
 Flow: listen for the wake word -> "Yes, Serro?" -> record until you stop talking ->
-transcribe -> Claude replies aloud -> back to listening. The mic is muted
+transcribe -> Claude replies aloud -> a few seconds for a follow-up without the
+wake word -> back to listening for the wake word. The mic is muted
 while the assistant speaks, so it can't wake itself. Transcription starts during
 the pause that ends a request, so the text is usually ready as soon as the pause is.
+A calendar change Claude proposes is read back by B.O.B.; answer without the wake
+word. A plain yes makes it; anything else, or saying nothing, cancels it.
+Say "guest mode" / "guest mode off" to turn email and calendar off and on.
 
 Run:  uv run python -m assistant.handsfree
 Options (environment):
@@ -12,7 +16,9 @@ Options (environment):
   VA_MIC_GAIN (1.0; software boost, e.g. 2 or 3), VA_VAD_THRESHOLD (0.3; lower = more sensitive),
   VA_SPEECH_GATE_DB (3; speech must also be this much louder than the room),
   VA_END_SILENCE (1.2; seconds of quiet that end a request),
-  VA_FOLLOWUP=1  after a reply, listen a few seconds for a follow-up without the wake word,
+  VA_FOLLOWUP (default 1: after a reply, listen 5 s for a follow-up without the wake word;
+    0 = off. Answers to a confirmation are always listened for),
+  VA_GUEST=1 (start in guest mode: email and calendar off),
   VA_MODEL, VA_VOICE, VA_STT_MODEL, VA_SHOW_COST=1
 Ctrl-C to stop.
 """
@@ -30,11 +36,10 @@ import time
 
 import numpy as np
 
-from .brain import Brain
+from .conversation import make_conversation
 from .mic import MicStream, level_db, to_float
 from .stt import Transcriber
 from .tts import Speaker
-from .typed import turn
 from .vad import SpeechDetector
 from .wake import WakeWord
 
@@ -151,7 +156,7 @@ def wait_for_wake(mic: MicStream, wake: WakeWord, noise: collections.deque, show
 
 async def main() -> None:
     show = bool(os.environ.get("VA_SHOW_COST"))
-    followup = bool(os.environ.get("VA_FOLLOWUP"))
+    followup = os.environ.get("VA_FOLLOWUP", "1") != "0"
     print("Loading models...", flush=True)
     speaker = Speaker()
     transcriber = await asyncio.to_thread(Transcriber)
@@ -165,9 +170,10 @@ async def main() -> None:
     # so the Claude session shuts down in order (it finishes a reply in progress).
     asyncio.get_running_loop().add_signal_handler(signal.SIGINT, STOP.set)
 
-    async with Brain() as brain:
+    async with make_conversation(speaker) as conv:
         phrase = wake.name.split("_v")[0].replace("_", " ")
-        print(f"Ready. Say \"{phrase}\", then your request. Ctrl-C to stop.")
+        guest = " Guest mode is on." if conv.state.guest else ""
+        print(f"Ready. Say \"{phrase}\", then your request.{guest} Ctrl-C to stop.")
         try:
             listen_without_wake = False
             while True:
@@ -200,10 +206,13 @@ async def main() -> None:
                           f"text ready {time.monotonic() - speech_end:.2f} s after you stopped]")
                 if text:
                     print(f"You said: {text}")
-                    await turn(brain, speaker, text)
-                    if show and speaker.first_audio_at:
-                        print(f"  [B.O.B. started talking {speaker.first_audio_at - speech_end:.2f} s after you stopped]")
-                    listen_without_wake = followup
+                    awaiting = await conv.handle(text)
+                    if show and conv.started_talking_at:
+                        print(f"  [B.O.B. started talking {conv.started_talking_at - speech_end:.2f} s after you stopped]")
+                    listen_without_wake = awaiting or followup
+                elif conv.awaiting:
+                    print("(No answer.)")
+                    await conv.no_answer()
                 else:
                     print("(Didn't catch anything.)")
 
@@ -212,7 +221,8 @@ async def main() -> None:
                 wake.reset()
                 mic.unmute()
                 if listen_without_wake:
-                    print("  (listening for a follow-up...)")
+                    print("  (listening for your answer...)" if conv.awaiting
+                          else "  (listening for a follow-up...)")
         finally:
             STOP.set()
             mic.close()
