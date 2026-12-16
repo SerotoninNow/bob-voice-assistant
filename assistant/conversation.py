@@ -21,6 +21,7 @@ from .actions import (CANCEL_MESSAGE, CANCEL_NOTE, confirm_question, done_note, 
                       failed_note, is_no, is_yes)
 from .brain import Brain
 from .google_api import Google
+from .google_auth import ACCOUNTS
 from .sentences import SentenceSplitter
 from .tools import UNREACHABLE_MESSAGE, ToolState
 
@@ -123,7 +124,7 @@ class Conversation:
             self.state.pending = None
             if is_yes(text):
                 try:
-                    message, ok = await asyncio.to_thread(execute, pending, self.state.google)
+                    message, ok = await asyncio.to_thread(execute, pending, self.state.accounts)
                 except Exception:
                     message, ok = UNREACHABLE_MESSAGE, False
                 self.note = done_note(pending) if ok else failed_note(message)
@@ -184,7 +185,9 @@ class Conversation:
 
 @asynccontextmanager
 async def make_conversation(speaker, brain_model: str | None = None):
-    """A Conversation with B.O.B.'s Google tools; VA_GUEST=1 starts in guest mode."""
-    state = ToolState(google=Google(), guest=os.environ.get("VA_GUEST") == "1")
+    """A Conversation with B.O.B.'s Google tools (one Google per account); VA_GUEST=1
+    starts in guest mode."""
+    state = ToolState(accounts={name: Google(name) for name in ACCOUNTS},
+                      guest=os.environ.get("VA_GUEST") == "1")
     async with Brain(model=brain_model, state=state) as brain:
         yield Conversation(brain, speaker, state)

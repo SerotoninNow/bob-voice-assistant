@@ -9,12 +9,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from collections.abc import Mapping
 from typing import Literal
 
 from .google_api import Google, NotFound
 from .google_auth import SignInNeeded
 
 CANCEL_MESSAGE = "Okay, I didn't change anything."
+NOT_FOUND = "I couldn't find that event."
 MAX_TITLE = 80  # longest title read back; titles can come from other people's invites
 
 _YES_WORD = r"(?:yes|yeah|yep|yup|sure|do it|go ahead|add it|move it|delete it|confirm|okay|ok|please do)"
@@ -34,8 +36,15 @@ class Pending:
     title: str
     start: datetime | date
     end: datetime | date
-    event_id: str | None = None
+    event_id: str | None = None  # Google's own id, without the account prefix
     location: str = ""
+    calendar: str = ""  # the account whose calendar it changes ("school", "personal")
+
+
+def sign_in_message(account: str | None) -> str:
+    if account:
+        return f"I need you to sign in to your {account} Google account again."
+    return "I need you to sign in to Google again."
 
 
 def is_yes(text: str) -> bool:
@@ -100,9 +109,13 @@ def _title(t: str) -> str:
 
 def _phrase(p: Pending, verb: str) -> str:
     when = say_when(p.start, p.end)
+    where = ""
+    if p.calendar:
+        prep = {"add": "to", "move": "on", "delete": "from"}[p.kind]
+        where = f" {prep} your {p.calendar} calendar"
     if p.kind == "move":
-        return f"{verb} {_title(p.title)} to {when}"
-    return f"{verb} {_title(p.title)}, {when}"
+        return f"{verb} {_title(p.title)}{where} to {when}"
+    return f"{verb} {_title(p.title)}{where}, {when}"
 
 
 def confirm_question(p: Pending) -> str:
@@ -121,7 +134,9 @@ CANCEL_NOTE = "[The user cancelled the proposed change; nothing was changed.]"
 def done_note(p: Pending) -> str:
     """What the app did, for the brain's next request (its context still says "Not done yet")."""
     verb = {"add": "added", "move": "moved", "delete": "deleted"}[p.kind]
-    ref = f" (event id {p.event_id})" if p.event_id else ""
+    ref = ""
+    if p.event_id:
+        ref = f" (event id {p.calendar}:{p.event_id})" if p.calendar else f" (event id {p.event_id})"
     # Brackets in an outside title must not look like the end of the app's note.
     return "[The app " + re.sub(r"[\[\]<>]", " ", f"{_phrase(p, verb)}{ref}") + ".]"
 
@@ -130,11 +145,14 @@ def failed_note(message: str) -> str:
     return f"[The change failed: {message}]"
 
 
-def execute(p: Pending, google: Google) -> tuple[str, bool]:
-    """Make the change. Returns what to say and whether it was made.
+def execute(p: Pending, accounts: Mapping[str, Google]) -> tuple[str, bool]:
+    """Make the change on p.calendar's account. Returns what to say and whether it was made.
 
     For an add, the new event's id is stored on p.event_id.
     """
+    google = accounts.get(p.calendar)
+    if google is None:
+        return NOT_FOUND, False
     try:
         if p.kind == "add":
             ev = google.add(p.title, p.start, p.end, p.location)
@@ -144,7 +162,7 @@ def execute(p: Pending, google: Google) -> tuple[str, bool]:
         else:
             google.delete(p.event_id)
     except NotFound:
-        return "I couldn't find that event.", False
-    except SignInNeeded:
-        return "I need you to sign in to Google again.", False
+        return NOT_FOUND, False
+    except SignInNeeded as e:
+        return sign_in_message(e.account or p.calendar), False
     return done_message(p), True

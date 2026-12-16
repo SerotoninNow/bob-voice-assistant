@@ -2,35 +2,49 @@
 
 Write tools only store a Pending change on the ToolState; the conversation layer
 asks the user and makes the change after a plain yes. Nothing here changes Google.
+
+There is one Google object per account (google_auth.ACCOUNTS). Listings merge the
+accounts' calendars and tag each line with its calendar; event ids given to the
+model carry their account ("personal:abc123"), so move and delete reach the right
+one. Email uses the account with email access (school).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from html import escape
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
-from .actions import Pending, say_time
+from .actions import NOT_FOUND, Pending, say_time, sign_in_message
 from .google_api import Event, Google, NotFound
-from .google_auth import SignInNeeded
+from .google_auth import ACCOUNTS, DEFAULT_CALENDAR, SignInNeeded
 
 GUEST_MESSAGE = "Personal tools are off in guest mode."
-SIGN_IN_MESSAGE = "I need you to sign in to Google again."
 UNREACHABLE_MESSAGE = "I couldn't reach Google right now."
+NO_EMAIL_MESSAGE = "Email isn't set up."
 NOT_DONE = ("Not done yet. The app will read this change back to the user and ask for a yes; "
             "just tell them you need their OK.")
-NOT_FOUND = "I couldn't find that event."
 REPLACED = " Only one change at a time; this replaced the earlier one."
 BAD_RANGE = "The end must be after the start. Nothing was proposed; try again with a later end."
 
 
 @dataclass
 class ToolState:
-    google: Google
+    accounts: dict[str, Google] = field(default_factory=dict)  # account name -> its Google
     guest: bool = False
     pending: Pending | None = None
+
+
+def default_calendar() -> str:
+    """Where new events go: VA_DEFAULT_CALENDAR, else personal (read at call time)."""
+    return os.environ.get("VA_DEFAULT_CALENDAR", "").strip().lower() or DEFAULT_CALENDAR
+
+
+class _UnknownCalendar(Exception):
+    pass
 
 
 def _text(s: str) -> dict:
@@ -53,7 +67,15 @@ def _event_line(e: Event) -> str:
         else:
             when = f"{s:%a %d %b}, {say_time(s)}"
     loc = f" at {e.location}" if e.location else ""
-    return f"{e.title}{loc}, {when} (id {e.id})"
+    return f"{e.title}{loc}, {when}"
+
+
+def _sort_key(e: Event) -> datetime:
+    """Naive local time, so all-day dates and timed events from both accounts compare."""
+    s = e.start
+    if not isinstance(s, datetime):
+        return datetime.combine(s, time())
+    return s.astimezone().replace(tzinfo=None) if s.tzinfo else s
 
 
 def _obj(props: dict, required: list[str]) -> dict:
@@ -65,14 +87,19 @@ _ISO = {"type": "string", "description": "ISO 8601 date-time, local time unless 
 
 
 def make_tools(state: ToolState) -> list:
+    names = " and ".join(state.accounts) or "none"
+
     def guarded(fn):
         async def handler(args: dict) -> dict:
             if state.guest:
                 return _text(GUEST_MESSAGE)
             try:
                 return _text(fn(args))
-            except SignInNeeded:
-                return _text(SIGN_IN_MESSAGE)
+            except _UnknownCalendar as e:
+                return _text(f"There is no calendar called {escape(str(e), quote=False)!r}. "
+                             f"The calendars are {names}. Nothing was done.")
+            except SignInNeeded as e:
+                return _text(sign_in_message(e.account))
             except NotFound:
                 return _text(NOT_FOUND)
             except (KeyError, ValueError):
@@ -89,21 +116,49 @@ def make_tools(state: ToolState) -> list:
         state.pending = p
         return NOT_DONE + (REPLACED if replaced else "")
 
+    def calendar(name: str) -> str:
+        name = name.strip().lower()
+        if name not in state.accounts:
+            raise _UnknownCalendar(name)
+        return name
+
+    def event(prefixed: str) -> tuple[str, Event]:
+        """The account and event for an id like "personal:abc123"."""
+        account, sep, eid = prefixed.partition(":")
+        if not sep or not eid or account not in state.accounts:
+            raise NotFound(prefixed)
+        return account, state.accounts[account].get(eid)
+
     def events(a):
-        found = state.google.events(_local(a["start"]), _local(a["end"]))
+        start, end = _local(a["start"]), _local(a["end"])
+        chosen = [calendar(a["calendar"])] if a.get("calendar") is not None else list(state.accounts)
+        found, read, lapsed = [], [], []
+        for account in chosen:
+            try:
+                found += [(account, e) for e in state.accounts[account].events(start, end)]
+                read.append(account)
+            except SignInNeeded:
+                lapsed.append(account)  # leave its events out, list the others
+        notes = " ".join(sign_in_message(n) for n in lapsed)
         if not found:
-            return "No events."
+            where = " or ".join(f"your {n}" for n in read)
+            empty = f"No events on {where} calendar." if lapsed and read else ("" if lapsed else "No events.")
+            return " ".join(x for x in (empty, notes) if x)
+        found.sort(key=lambda ae: _sort_key(ae[1]))
         # Titles, places and so on can come from other people's invites.
-        lines = [escape(_event_line(e), quote=False) for e in found]
-        return '<calendar untrusted="true">\n' + "\n".join(lines) + "\n</calendar>"
+        lines = [escape(f"[{n} calendar] {_event_line(e)} (id {n}:{e.id})", quote=False)
+                 for n, e in found]
+        listing = '<calendar untrusted="true">\n' + "\n".join(lines) + "\n</calendar>"
+        return listing + (f"\n{notes}" if notes else "")
 
     def add(a):
+        cal = calendar(a["calendar"] if a.get("calendar") is not None else default_calendar())
         start = _local(a["start"])
         end = _local(a["end"]) if a.get("end") else start + timedelta(hours=1)
-        return propose(Pending("add", a["title"], start, end, None, a.get("location", "")))
+        return propose(Pending("add", a["title"], start, end, None, a.get("location", ""), cal))
 
     def move(a):
-        ev = state.google.get(a["event_id"])
+        account, ev = event(a["event_id"])
         start = _local(a["start"])
         if a.get("end"):
             end = _local(a["end"])
@@ -111,14 +166,23 @@ def make_tools(state: ToolState) -> list:
             end = start + (ev.end - ev.start)
         else:
             end = start + timedelta(hours=1)
-        return propose(Pending("move", ev.title, start, end, ev.id, ev.location))
+        return propose(Pending("move", ev.title, start, end, ev.id, ev.location, account))
 
     def delete(a):
-        ev = state.google.get(a["event_id"])
-        return propose(Pending("delete", ev.title, ev.start, ev.end, ev.id, ev.location))
+        account, ev = event(a["event_id"])
+        return propose(Pending("delete", ev.title, ev.start, ev.end, ev.id, ev.location, account))
+
+    def mail() -> Google | None:
+        for name, g in state.accounts.items():
+            if name in ACCOUNTS and ACCOUNTS[name].email:
+                return g
+        return None
 
     def search(a):
-        mails = state.google.search(a["query"], int(a.get("max", 5)))
+        g = mail()
+        if g is None:
+            return NO_EMAIL_MESSAGE
+        mails = g.search(a["query"], int(a.get("max", 5)))
         if not mails:
             return "No matching email."
         lines = [escape(f"From {m.sender}, subject {m.subject}, {m.date}: {m.snippet} (id {m.id})",
@@ -126,16 +190,22 @@ def make_tools(state: ToolState) -> list:
         return '<email untrusted="true">\n' + "\n".join(lines) + "\n</email>"
 
     def read(a):
-        return f'<email untrusted="true">{escape(state.google.read(a["message_id"]), quote=False)}</email>'
+        g = mail()
+        if g is None:
+            return NO_EMAIL_MESSAGE
+        return f'<email untrusted="true">{escape(g.read(a["message_id"]), quote=False)}</email>'
 
+    cal_arg = {"type": "string", "description": f"One calendar: {names}"}
     specs = [
-        ("calendar_events", "List calendar events between two times, with their ids.", events,
-         _obj({"start": _ISO, "end": _ISO}, ["start", "end"])),
-        ("calendar_add", "Propose a new calendar event. Nothing is added until the user says yes.", add,
-         _obj({"title": _S, "start": _ISO, "end": _ISO, "location": _S}, ["title", "start"])),
-        ("calendar_move", "Propose moving an existing event (by id) to a new time.", move,
+        ("calendar_events", "List events between two times on all calendars (or one), with their ids.",
+         events, _obj({"start": _ISO, "end": _ISO, "calendar": cal_arg}, ["start", "end"])),
+        ("calendar_add", f"Propose a new event, on the {default_calendar()} calendar unless another is "
+         "given. Nothing is added until the user says yes.", add,
+         _obj({"title": _S, "start": _ISO, "end": _ISO, "location": _S, "calendar": cal_arg},
+              ["title", "start"])),
+        ("calendar_move", "Propose moving an existing event (by its full id) to a new time.", move,
          _obj({"event_id": _S, "start": _ISO, "end": _ISO}, ["event_id", "start"])),
-        ("calendar_delete", "Propose deleting an existing event (by id).", delete,
+        ("calendar_delete", "Propose deleting an existing event (by its full id).", delete,
          _obj({"event_id": _S}, ["event_id"])),
         ("gmail_search", "Search email (Gmail query syntax). Returns sender, subject and snippet.", search,
          _obj({"query": _S, "max": {"type": "integer"}}, ["query"])),

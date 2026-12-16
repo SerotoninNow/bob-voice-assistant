@@ -12,7 +12,9 @@ from assistant.google_api import NotFound
 from assistant.tools import ToolState
 
 CANCEL = "Okay, I didn't change anything."
-DENTIST = Pending("add", "Dentist", datetime(2026, 12, 18, 15), datetime(2026, 12, 18, 16))
+DENTIST = Pending("add", "Dentist", datetime(2026, 12, 18, 15), datetime(2026, 12, 18, 16), calendar="personal")
+LECTURE = Pending("delete", "Lecture", datetime(2026, 12, 18, 9), datetime(2026, 12, 18, 10),
+                  event_id="s1", calendar="school")
 
 
 class FakeGoogle:
@@ -25,6 +27,11 @@ class FakeGoogle:
         if self.error:
             raise self.error
         return SimpleNamespace(id="ev9")
+
+    def delete(self, event_id):
+        self.calls.append(("delete", event_id))
+        if self.error:
+            raise self.error
 
 
 class FakeBrain:
@@ -71,8 +78,8 @@ def _no_cost_line(monkeypatch):
 
 
 def setup(guest=False, error=None):
-    state = ToolState(google=FakeGoogle(error), guest=guest)
-    brain = FakeBrain(state, propose={"add dentist": DENTIST})
+    state = ToolState(accounts={"school": FakeGoogle(), "personal": FakeGoogle(error)}, guest=guest)
+    brain = FakeBrain(state, propose={"add dentist": DENTIST, "delete lecture": LECTURE})
     speaker = FakeSpeaker()
     return Conversation(brain, speaker, state), brain, speaker, state
 
@@ -103,10 +110,11 @@ def test_pending_is_confirmed_by_app_and_executes_on_yes():
     assert handle(conv, "add dentist friday at 3") is True
     assert conv.awaiting
     assert speaker.said[-1] == confirm_question(DENTIST)
-    assert speaker.said[-1] == "Add Dentist, Friday 18 December, 3 to 4 pm? Say yes to confirm."
+    assert speaker.said[-1] == (
+        "Add Dentist to your personal calendar, Friday 18 December, 3 to 4 pm? Say yes to confirm.")
 
     assert handle(conv, "Yes.") is False
-    assert state.google.calls == [("add", "Dentist", DENTIST.start, DENTIST.end)]
+    assert state.accounts["personal"].calls == [("add", "Dentist", DENTIST.start, DENTIST.end)]
     assert speaker.said[-1] == done_message(DENTIST)
     assert len(brain.prompts) == 1  # the yes never reached the brain
     assert state.pending is None and not conv.awaiting
@@ -116,7 +124,7 @@ def test_yes_please_counts_as_yes():
     conv, _, _, state = setup()
     handle(conv, "add dentist")
     handle(conv, "YES please")
-    assert len(state.google.calls) == 1
+    assert len(state.accounts["personal"].calls) == 1
 
 
 def test_no_cancels():
@@ -124,7 +132,7 @@ def test_no_cancels():
     handle(conv, "add dentist")
     assert handle(conv, "no") is False
     assert speaker.said[-1] == CANCEL
-    assert state.pending is None and state.google.calls == []
+    assert state.pending is None and state.accounts["personal"].calls == []
     assert len(brain.prompts) == 1
 
 
@@ -133,7 +141,7 @@ def test_silence_cancels():
     handle(conv, "add dentist")
     asyncio.run(conv.no_answer())
     assert speaker.said[-1] == CANCEL
-    assert state.pending is None and state.google.calls == []
+    assert state.pending is None and state.accounts["personal"].calls == []
 
 
 def test_other_answer_cancels_then_becomes_new_request():
@@ -142,7 +150,7 @@ def test_other_answer_cancels_then_becomes_new_request():
     n = len(speaker.said)
     assert handle(conv, "yes but make it 4") is False
     assert speaker.said[n] == CANCEL
-    assert state.google.calls == []
+    assert state.accounts["personal"].calls == []
     assert len(brain.prompts) == 2 and brain.prompts[1].endswith("] yes but make it 4")
     assert state.pending is None
 
@@ -153,7 +161,7 @@ def test_other_answer_can_propose_a_new_change():
     assert handle(conv, "actually add dentist at 4") is True
     assert CANCEL in speaker.said
     assert speaker.said[-1] == confirm_question(DENTIST)
-    assert state.google.calls == []
+    assert state.accounts["personal"].calls == []
 
 
 def test_execute_messages_for_not_found():
@@ -196,7 +204,7 @@ def test_guest_mode_words_inside_a_request_go_to_the_brain():
 
 def test_cost_line_shows_input_tokens(monkeypatch, capsys):
     monkeypatch.setenv("VA_SHOW_COST", "1")
-    state = ToolState(google=FakeGoogle())
+    state = ToolState(accounts={"personal": FakeGoogle()})
     brain = FakeBrain(state)
     brain.last_usage = {"input_tokens": 10, "cache_read_input_tokens": 700, "cache_creation_input_tokens": 90}
     asyncio.run(turn(brain, FakeSpeaker(), "hi"))
@@ -234,6 +242,8 @@ def test_make_conversation_wires_state_and_guest(monkeypatch):
 
     conv = asyncio.run(go())
     assert conv.state.guest is True and conv.brain.state is conv.state
+    assert list(conv.state.accounts) == ["school", "personal"]
+    assert [g.account for g in conv.state.accounts.values()] == ["school", "personal"]
     assert conv.brain.model == "m" and conv.speaker is speaker
     monkeypatch.delenv("VA_GUEST")
     assert asyncio.run(go()).state.guest is False
@@ -250,7 +260,7 @@ class FailingBrain(FakeBrain):
 
 
 def test_brain_error_after_proposal_clears_pending_and_is_spoken():
-    state = ToolState(google=FakeGoogle())
+    state = ToolState(accounts={"personal": FakeGoogle()})
     brain = FailingBrain(state)
     speaker = FakeSpeaker()
     conv = Conversation(brain, speaker, state)
@@ -260,7 +270,7 @@ def test_brain_error_after_proposal_clears_pending_and_is_spoken():
     assert confirm_question(DENTIST) not in speaker.said
     brain.ask = FakeBrain(state).ask  # next turn works and proposes nothing
     handle(conv, "yes")
-    assert state.google.calls == []
+    assert state.accounts["personal"].calls == []
 
 
 PREFIX = r"\[\w{3} \d{1,2} \w{3} \d{4}, \d\d:\d\d \S+\] "
@@ -272,7 +282,8 @@ def test_brain_learns_a_change_was_made():
     handle(conv, "yes")
     handle(conv, "move it to 4")
     assert re.fullmatch(PREFIX + re.escape(
-        "[The app added Dentist, Friday 18 December, 3 to 4 pm (event id ev9).] move it to 4"),
+        "[The app added Dentist to your personal calendar, Friday 18 December, 3 to 4 pm "
+        "(event id personal:ev9).] move it to 4"),
         brain.prompts[-1])
     handle(conv, "thanks")
     assert "[The app" not in brain.prompts[-1]  # told once only
@@ -354,7 +365,7 @@ def test_guest_mode_questions_go_to_the_brain(text):
 
 
 def test_brain_learns_a_change_dropped_after_an_error():
-    state = ToolState(google=FakeGoogle())
+    state = ToolState(accounts={"personal": FakeGoogle()})
     brain = FailingBrain(state)
     conv = Conversation(brain, FakeSpeaker(), state)
     handle(conv, "add dentist")
@@ -362,3 +373,29 @@ def test_brain_learns_a_change_dropped_after_an_error():
     brain.ask = working.ask
     handle(conv, "hello")
     assert "[The proposed change was dropped after an error; nothing was changed.] hello" in working.prompts[-1]
+
+
+def test_yes_changes_the_calendar_named_in_the_pending_change():
+    conv, brain, speaker, state = setup()
+    assert handle(conv, "delete lecture") is True
+    assert speaker.said[-1] == (
+        "Delete Lecture from your school calendar, Friday 18 December, 9 to 10 am? Say yes to confirm.")
+    handle(conv, "yes")
+    assert state.accounts["school"].calls == [("delete", "s1")]
+    assert state.accounts["personal"].calls == []
+    assert speaker.said[-1] == "Deleted Lecture from your school calendar, Friday 18 December, 9 to 10 am."
+    handle(conv, "thanks")
+    assert ("[The app deleted Lecture from your school calendar, Friday 18 December, 9 to 10 am "
+            "(event id school:s1).] thanks") in brain.prompts[-1]
+
+
+def test_sign_in_lapse_on_yes_names_the_account():
+    from assistant.google_auth import SignInNeeded
+    conv, brain, speaker, state = setup()
+    state.accounts["school"].error = SignInNeeded("expired", account="school")
+    handle(conv, "delete lecture")
+    handle(conv, "yes")
+    assert speaker.said[-1] == "I need you to sign in to your school Google account again."
+    handle(conv, "hello")
+    assert ("[The change failed: I need you to sign in to your school Google account again.] hello"
+            in brain.prompts[-1])
