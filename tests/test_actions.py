@@ -104,3 +104,36 @@ def test_execute_not_found_is_spoken():
 
 def test_execute_sign_in_needed_is_spoken():
     assert execute(dentist(), FakeGoogle(SignInNeeded())) == "I need you to sign in to Google again."
+
+
+def test_read_back_speaks_end_day_when_it_differs():
+    p = dentist(title="Party", start=datetime(2026, 12, 18, 15), end=datetime(2026, 12, 19, 16))
+    assert confirm_question(p) == (
+        "Add Party, Friday 18 December 3 pm to Saturday 19 December 4 pm? Say yes to confirm.")
+    assert done_message(dentist(kind="move", title="Party", start=p.start, end=p.end, event_id="e")) == (
+        "Moved Party to Friday 18 December 3 pm to Saturday 19 December 4 pm.")
+
+
+def test_multi_day_all_day_end_is_exclusive():
+    # Google's all-day end date is the day after the last day.
+    p = dentist(kind="delete", title="Trip", start=date(2026, 12, 21), end=date(2026, 12, 28), event_id="e")
+    assert confirm_question(p) == (
+        "Delete Trip, Monday 21 December to Sunday 27 December, all day? Say yes to confirm.")
+
+
+def test_read_back_caps_long_titles():
+    p = dentist(title="Meeting " + "x" * 200)
+    q = confirm_question(p)
+    assert len(q) < 80 + 60 and "x" * 200 not in q and q.startswith("Add Meeting xxx")
+
+
+@pytest.mark.parametrize("text", ["Yeah, go ahead.", "Yes, do it.", "Hey Bobert, yes.", "Bob, yes please",
+                                  "B.O.B., yeah.", "hey, yes", "yes yes"])
+def test_is_yes_two_words_and_name(text):
+    assert is_yes(text)
+
+
+@pytest.mark.parametrize("text", ["yes but make it 4", "yes yes yes no", "hey bobert", "bob",
+                                  "Bobert, yes, but at 4", "hey bobert add lunch"])
+def test_is_yes_still_strict(text):
+    assert not is_yes(text)

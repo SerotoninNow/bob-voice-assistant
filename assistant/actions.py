@@ -8,17 +8,21 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from .google_api import Google, NotFound
 from .google_auth import SignInNeeded
 
 CANCEL_MESSAGE = "Okay, I didn't change anything."
+MAX_TITLE = 80  # longest title read back; titles can come from other people's invites
 
+_YES_WORD = r"(?:yes|yeah|yep|yup|sure|do it|go ahead|add it|move it|delete it|confirm|okay|ok|please do)"
+# An optional "hey" and/or name in front, then one or two yes words, then an optional
+# "please". The whole answer must match, so "yes but make it 4" is not a yes.
 _YES = re.compile(
-    r"(?:yes|yeah|yep|yup|sure|do it|go ahead|add it|move it|delete it|confirm|okay|ok|please do)"
-    r"(?:\W+please)?\W*",
+    r"(?:hey\W+)?(?:(?:bob|bobert|b\W*o\W*b)\W+)?"
+    rf"{_YES_WORD}(?:\W+{_YES_WORD})?(?:\W+please)?\W*",
     re.IGNORECASE,
 )
 _NO = re.compile(r"(?:no|nope|cancel|don'?t|stop|never mind)(?:\W+please)?\W*", re.IGNORECASE)
@@ -58,12 +62,9 @@ def say_time(dt: datetime) -> str:
     return num if ap is None else f"{num} {ap}"
 
 
-def _say_range(start: datetime | date, end: datetime | date) -> str:
-    if not isinstance(start, datetime):
-        return "all day"
+def _say_range(start: datetime, end: datetime) -> str:
+    """Times on one day: "3 to 4 pm", "11 am to 1 pm"."""
     s_num, s_ap = _parts(start)
-    if not isinstance(end, datetime):
-        return say_time(start)
     e_num, e_ap = _parts(end)
     if s_ap is not None and s_ap == e_ap:
         return f"{s_num} to {e_num} {e_ap}"
@@ -74,11 +75,34 @@ def _say_day(d: datetime | date) -> str:
     return f"{d:%A} {d.day} {d:%B}"
 
 
+def say_when(start: datetime | date, end: datetime | date) -> str:
+    """The spoken day(s) and time(s), naming the end day whenever it differs.
+
+    All-day ends are exclusive, as Google stores them: 21 to 28 December is
+    21 to 27 December, all day.
+    """
+    if not isinstance(start, datetime):
+        last = end - timedelta(days=1) if not isinstance(end, datetime) else start
+        if last <= start:
+            return f"{_say_day(start)}, all day"
+        return f"{_say_day(start)} to {_say_day(last)}, all day"
+    if not isinstance(end, datetime):
+        return f"{_say_day(start)}, {say_time(start)}"
+    if end.date() != start.date():
+        return f"{_say_day(start)} {say_time(start)} to {_say_day(end)} {say_time(end)}"
+    return f"{_say_day(start)}, {_say_range(start, end)}"
+
+
+def _title(t: str) -> str:
+    t = " ".join(t.split())
+    return t if len(t) <= MAX_TITLE else t[:MAX_TITLE].rstrip() + "..."
+
+
 def _phrase(p: Pending, verb: str) -> str:
-    when = f"{_say_day(p.start)}, {_say_range(p.start, p.end)}"
+    when = say_when(p.start, p.end)
     if p.kind == "move":
-        return f"{verb} {p.title} to {when}"
-    return f"{verb} {p.title}, {when}"
+        return f"{verb} {_title(p.title)} to {when}"
+    return f"{verb} {_title(p.title)}, {when}"
 
 
 def confirm_question(p: Pending) -> str:

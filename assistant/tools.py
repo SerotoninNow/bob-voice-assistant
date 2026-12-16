@@ -22,6 +22,8 @@ UNREACHABLE_MESSAGE = "I couldn't reach Google right now."
 NOT_DONE = ("Not done yet. The app will read this change back to the user and ask for a yes; "
             "just tell them you need their OK.")
 NOT_FOUND = "I couldn't find that event."
+REPLACED = " Only one change at a time; this replaced the earlier one."
+BAD_RANGE = "The end must be after the start. Nothing was proposed; try again with a later end."
 
 
 @dataclass
@@ -79,15 +81,26 @@ def make_tools(state: ToolState) -> list:
                 return _text(UNREACHABLE_MESSAGE)
         return handler
 
+    def propose(p: Pending) -> str:
+        # Delete reads back the event as Google has it; add and move must make sense.
+        if p.kind != "delete" and p.end <= p.start:
+            return BAD_RANGE
+        replaced = state.pending is not None
+        state.pending = p
+        return NOT_DONE + (REPLACED if replaced else "")
+
     def events(a):
         found = state.google.events(_local(a["start"]), _local(a["end"]))
-        return "\n".join(_event_line(e) for e in found) or "No events."
+        if not found:
+            return "No events."
+        # Titles, places and so on can come from other people's invites.
+        lines = [escape(_event_line(e), quote=False) for e in found]
+        return '<calendar untrusted="true">\n' + "\n".join(lines) + "\n</calendar>"
 
     def add(a):
         start = _local(a["start"])
         end = _local(a["end"]) if a.get("end") else start + timedelta(hours=1)
-        state.pending = Pending("add", a["title"], start, end, None, a.get("location", ""))
-        return NOT_DONE
+        return propose(Pending("add", a["title"], start, end, None, a.get("location", "")))
 
     def move(a):
         ev = state.google.get(a["event_id"])
@@ -98,13 +111,11 @@ def make_tools(state: ToolState) -> list:
             end = start + (ev.end - ev.start)
         else:
             end = start + timedelta(hours=1)
-        state.pending = Pending("move", ev.title, start, end, ev.id, ev.location)
-        return NOT_DONE
+        return propose(Pending("move", ev.title, start, end, ev.id, ev.location))
 
     def delete(a):
         ev = state.google.get(a["event_id"])
-        state.pending = Pending("delete", ev.title, ev.start, ev.end, ev.id, ev.location)
-        return NOT_DONE
+        return propose(Pending("delete", ev.title, ev.start, ev.end, ev.id, ev.location))
 
     def search(a):
         mails = state.google.search(a["query"], int(a.get("max", 5)))
