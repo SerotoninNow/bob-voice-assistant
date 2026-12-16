@@ -39,6 +39,22 @@ _GUEST_OFF = re.compile(
     r"(?: please)?")
 
 
+# Ending a follow-up: "thanks", "all set", "okay, that's all, thanks Bob" and the like.
+# Matched on lower-case words with punctuation removed, so "thanks, and what about
+# Friday" (more after it) is still a request.
+_FILLER = r"(?:(?:ok|okay|cool|great|perfect|awesome|alright|all right|no|nope|nah) )?"
+_DONE = (r"(?:thanks|thank you|thank you very much|thanks a lot|thanks so much|thank you so much"
+         r"|(?:i m |i am |we re )?all set|i m good|i am good|that s all|that s it"
+         r"|that s everything|nothing else|never mind)")
+_DISMISS = re.compile(_FILLER + _DONE + r"(?: " + _DONE + r")?(?: (?:b o b|bob|bobert))?")
+
+
+def is_dismissal(text: str) -> bool:
+    """True when the user is done ("thanks", "all set"), so a follow-up gets no reply."""
+    words = " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
+    return bool(words) and _DISMISS.fullmatch(words) is not None
+
+
 def time_prefix(now: datetime) -> str:
     """The current local time in front of a request, e.g. "[Wed 16 Dec 2026, 14:05 EST] "."""
     if now.tzinfo is None:

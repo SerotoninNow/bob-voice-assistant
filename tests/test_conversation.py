@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from assistant.actions import Pending, confirm_question, done_message
-from assistant.conversation import Conversation, time_prefix, turn
+from assistant.conversation import Conversation, is_dismissal, time_prefix, turn
 from assistant.google_api import NotFound
 from assistant.tools import ToolState
 
@@ -448,3 +448,18 @@ def test_nothing_the_model_says_after_proposing_is_spoken():
     assert speaker.said[0] == "Let me add that."
     assert not any("proposed" in s for s in speaker.said)
     assert speaker.said[-1] == confirm_question(DENTIST)
+
+
+@pytest.mark.parametrize("text", ["Thanks.", "thank you", "Thanks, Bobert!", "All set.", "I'm all set",
+                                  "Okay, thanks.", "Cool, thank you very much.", "That's all, thanks.",
+                                  "No, that's it.", "I'm good, thanks Bob.", "Nope, all set.",
+                                  "Perfect, thanks so much.", "Never mind."])
+def test_dismissals(text):
+    assert is_dismissal(text)
+
+
+@pytest.mark.parametrize("text", ["thanks, and what about Friday?", "is that all my events",
+                                  "thanks for nothing, what's on Monday", "all set for tomorrow?",
+                                  "and on Friday?", "yes", "no", ""])
+def test_not_dismissals(text):
+    assert not is_dismissal(text)

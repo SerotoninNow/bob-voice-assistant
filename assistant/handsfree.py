@@ -36,7 +36,7 @@ import time
 
 import numpy as np
 
-from .conversation import make_conversation
+from .conversation import is_dismissal, make_conversation
 from .mic import MicStream, level_db, to_float
 from .stt import Transcriber
 from .tts import Speaker
@@ -198,13 +198,18 @@ async def main() -> None:
                     listen, mic, vad, transcriber, noise_db, timeout)
                 if STOP.is_set():
                     break
+                # A follow-up (no wake word, no yes/no question pending) can end it all.
+                was_followup = listen_without_wake and not conv.awaiting
                 listen_without_wake = False
                 mic.mute()
 
                 if audio.size and show:
                     print(f"  [{audio.size / 16000:.1f} s, room {noise_db:.0f} dBFS, speech {level_db(audio):.0f} dBFS, "
                           f"text ready {time.monotonic() - speech_end:.2f} s after you stopped]")
-                if text:
+                if text and was_followup and is_dismissal(text):
+                    print(f"You said: {text}")
+                    print("  (done; say the wake word when you need me)")
+                elif text:
                     print(f"You said: {text}")
                     awaiting = await conv.handle(text)
                     if show and conv.started_talking_at:

@@ -9,7 +9,7 @@ A voice-activated assistant that runs on my PC (CachyOS, Arch-based), uses Claud
 Stages 0 to 2 are done (2026-12-15; stage 2 confirmed with a real voice). Stage 3 is done too: confirmed with a real voice after request detection was switched from loudness to Silero VAD plus a small loudness gate, and the mic's input volume was raised to 80%. Personal tools (Gmail read, Google Calendar read and write with spoken confirmation, guest mode, follow-ups on by default) were built on 2026-12-16 on branch `gmail-calendar`, then extended the same day to two Google accounts, school (email and calendar) and personal (calendar only, where new events go by default); they await the Google setup and a live test (README, "Google"). Stage 4 (phone) is on hold: see below. The rest of the stack below is still a proposal. Check that each piece is still maintained and installs on CachyOS before committing to it.
 
 Run:
-- Stage 3, hands-free: `uv run python -m assistant.handsfree` (say "hey bobert", then the request; after a reply it listens 5 s for a follow-up without the wake word, on by default, `VA_FOLLOWUP=0` turns it off).
+- Stage 3, hands-free: `uv run python -m assistant.handsfree` (say "hey bobert", then the request; after a reply it listens 5 s for a follow-up without the wake word, on by default, `VA_FOLLOWUP=0` turns it off; saying "thanks" or "all set" then ends it with no reply).
 - Stage 2, push-to-talk: `uv run python -m assistant.ptt` (Enter to talk, Enter to stop, or type).
 - Stage 1, typed: `uv run python -m assistant.typed`.
 - Mic check: `uv run python -m assistant.miccheck` shows the live input level and whether the voice detector hears speech.

@@ -45,7 +45,7 @@ B.O.B. can also use two Google accounts (see below): school (email and calendar)
 - Email (school account): "Any unread email?" gives senders and subjects. Ask for one message ("read the one from Sam") to hear its text. B.O.B. cannot send, delete or change email.
 - Guest mode: say "guest mode" to turn email and calendar off while someone else is around, and "guest mode off" to turn them back on. Turning it on also starts a fresh conversation, so earlier emails and events can't be asked about.
 
-After a reply, B.O.B. listens for 5 seconds for a follow-up without the wake word. `VA_FOLLOWUP=0` turns that off.
+After a reply, B.O.B. listens for 5 seconds for a follow-up without the wake word. Say "thanks" or "all set" then and it stops listening without a reply. `VA_FOLLOWUP=0` turns follow-ups off.
 
 Settings are environment variables: `VA_MODEL`, `VA_TTS`, `VA_VOICE`, `VA_ROBOT`, `VA_PERSONA`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_WAKE_REPLY` (said when woken, default "Yes, Serro?"; empty for a beep), `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_END_SILENCE` (seconds of quiet that end a request, default 1.2), `VA_MIC_GAIN`, `VA_FOLLOWUP` (follow-ups without the wake word, on by default; `0` turns it off), `VA_GUEST=1` (start in guest mode), `VA_DEFAULT_CALENDAR` (where new events go: `personal`, the default, or `school`), `VA_CONFIG_DIR` (where the Google files live, default `~/.config/bob`), and `VA_SHOW_COST=1` for wake scores (near misses included), timings and cost estimates. `VA_WAKEWORD=hey_jarvis_v0.1` switches back to the stock wake word.
 
