@@ -7,7 +7,7 @@ A personal voice assistant for the desktop. B.O.B. listens for a wake word, tran
 | Wake word | openWakeWord with a custom-trained "hey bobert" model (`wakewords/`), ONNX backend |
 | Speech detection | Silero VAD |
 | Speech to text | faster-whisper `small.en`, on the CPU |
-| Brain | Claude Agent SDK, signed in with a Claude plan, no tools or connectors |
+| Brain | Claude Agent SDK, signed in with a Claude plan; only B.O.B.'s own Gmail and Calendar tools, no connectors |
 | Text to speech | Kokoro (a fenrir and onyx blend) with a light robotic filter; Piper as a fallback |
 
 Built and tested on CachyOS with PipeWire. Design notes, decisions and open questions are in [CLAUDE.md](CLAUDE.md).
@@ -39,4 +39,44 @@ uv run python -m assistant.miccheck    # live mic level and speech detection
 uv run python -m assistant.voice_compare --round 2   # compare candidate voices
 ```
 
-Settings are environment variables: `VA_MODEL`, `VA_TTS`, `VA_VOICE`, `VA_ROBOT`, `VA_PERSONA`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_WAKE_REPLY` (said when woken, default "Yes, Serro?"; empty for a beep), `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_END_SILENCE` (seconds of quiet that end a request, default 1.2), `VA_MIC_GAIN`, `VA_FOLLOWUP=1`, and `VA_SHOW_COST=1` for wake scores (near misses included), timings and cost estimates. `VA_WAKEWORD=hey_jarvis_v0.1` switches back to the stock wake word.
+B.O.B. can also use your Google account (see below):
+- Calendar: "What's on my calendar tomorrow?", "Am I free Thursday afternoon?".
+- Changing the calendar: "Add dentist on Friday at 3", "move it to 4", "delete that event". B.O.B. reads the change back ("Add Dentist, Friday 18 December, 3 to 4 pm? Say yes to confirm.") and only makes it if you answer with a plain yes. Anything else cancels it.
+- Email: "Any unread email?" gives senders and subjects. Ask for one message ("read the one from Sam") to hear its text. B.O.B. cannot send, delete or change email.
+- Guest mode: say "guest mode" to turn email and calendar off while someone else is around, and "guest mode off" to turn them back on.
+
+After a reply, B.O.B. listens for 5 seconds for a follow-up without the wake word. `VA_FOLLOWUP=0` turns that off.
+
+Settings are environment variables: `VA_MODEL`, `VA_TTS`, `VA_VOICE`, `VA_ROBOT`, `VA_PERSONA`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_WAKE_REPLY` (said when woken, default "Yes, Serro?"; empty for a beep), `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_END_SILENCE` (seconds of quiet that end a request, default 1.2), `VA_MIC_GAIN`, `VA_FOLLOWUP` (follow-ups without the wake word, on by default; `0` turns it off), `VA_GUEST=1` (start in guest mode), `VA_CONFIG_DIR` (where the Google files live, default `~/.config/bob`), and `VA_SHOW_COST=1` for wake scores (near misses included), timings and cost estimates. `VA_WAKEWORD=hey_jarvis_v0.1` switches back to the stock wake word.
+
+## Google (email and calendar)
+
+One-time setup in the Google Cloud console (console.cloud.google.com):
+
+1. Create a project.
+2. Enable the Gmail API and the Google Calendar API.
+3. Configure the OAuth consent screen (Google Auth Platform): app name, audience External, and add your own Google address as a test user.
+4. Create an OAuth client of type "Desktop app" and download its JSON.
+5. Save it as `~/.config/bob/client_secret.json`:
+
+   ```bash
+   mkdir -p ~/.config/bob
+   mv ~/Downloads/client_secret_*.json ~/.config/bob/client_secret.json
+   chmod 600 ~/.config/bob/client_secret.json
+   ```
+
+6. Sign in once, in the browser window it opens:
+
+   ```bash
+   uv run python -m assistant.google_login
+   ```
+
+It asks only for read-only Gmail access and access to calendar events (not calendar settings or sharing). The sign-in token is saved as `~/.config/bob/google_token.json` (or in `VA_CONFIG_DIR`), never in the repo.
+
+While the Google project is in Testing mode, Google expires the sign-in after 7 days. Either run `google_login` again each week, or try publishing the app ("In production") for your own account; Google may refuse that for Gmail access. When the sign-in lapses, B.O.B. says "I need you to sign in to Google again."
+
+## Tests
+
+```bash
+uv run pytest
+```

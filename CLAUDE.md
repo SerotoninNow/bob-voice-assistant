@@ -6,10 +6,10 @@ A voice-activated assistant that runs on my PC (CachyOS, Arch-based), uses Claud
 
 ## Status
 
-Stages 0 to 2 are done (2026-12-15; stage 2 confirmed with a real voice). Stage 3 is done too: confirmed with a real voice after request detection was switched from loudness to Silero VAD plus a small loudness gate, and the mic's input volume was raised to 80%. Stage 4 (phone) is on hold: see below. The rest of the stack below is still a proposal. Check that each piece is still maintained and installs on CachyOS before committing to it.
+Stages 0 to 2 are done (2026-12-15; stage 2 confirmed with a real voice). Stage 3 is done too: confirmed with a real voice after request detection was switched from loudness to Silero VAD plus a small loudness gate, and the mic's input volume was raised to 80%. Personal tools (Gmail read, Google Calendar read and write with spoken confirmation, guest mode, follow-ups on by default) were built on 2026-12-16 on branch `gmail-calendar`; they await the Google setup and a live test (README, "Google"). Stage 4 (phone) is on hold: see below. The rest of the stack below is still a proposal. Check that each piece is still maintained and installs on CachyOS before committing to it.
 
 Run:
-- Stage 3, hands-free: `uv run python -m assistant.handsfree` (say "hey bobert", then the request; `VA_FOLLOWUP=1` listens a few seconds for a follow-up without the wake word).
+- Stage 3, hands-free: `uv run python -m assistant.handsfree` (say "hey bobert", then the request; after a reply it listens 5 s for a follow-up without the wake word, on by default, `VA_FOLLOWUP=0` turns it off).
 - Stage 2, push-to-talk: `uv run python -m assistant.ptt` (Enter to talk, Enter to stop, or type).
 - Stage 1, typed: `uv run python -m assistant.typed`.
 - Mic check: `uv run python -m assistant.miccheck` shows the live input level and whether the voice detector hears speech.
@@ -30,6 +30,7 @@ Run:
 | Brain | Claude Agent SDK (Python), which bundles its own CLI. Built: `assistant/brain.py`, Haiku 5.5 by default (`VA_MODEL`), short spoken-style system prompt, no tools, thinking off |
 | Text to speech | Kokoro (`kokoro-onnx` 0.6.1, MIT, onnxruntime; model files in `voices/kokoro/` from its GitHub release model-files-v1.1). Voice chosen 2026-12-15 by ear over three rounds (`assistant/voice_compare.py`): blend `am_fenrir:0.6+am_onyx:0.4` at 0.92 speed (`VA_VOICE`), with the robotic filter at 0.45 (`assistant/effects.py`, `VA_ROBOT`, 0 = off). A sentence takes about 0.3 to 1.5 s to synthesize on the CPU. Piper (`en_US-lessac-medium`) remains as a fallback: `VA_TTS=piper`. Played with `aplay`. Built: `assistant/tts.py` |
 | Persona | Plain by default. An optional 1940s noir detective persona exists (`VA_PERSONA=noir`, `assistant/brain.py`) but was turned down. No local voice can do a real New York accent; that would need voice design or cloning (cloud, or local models that mostly need NVIDIA). |
+| Personal tools | B.O.B.'s own in-process tools (claude-agent-sdk `create_sdk_mcp_server`, server `bob`, six tools: `calendar_events`, `calendar_add`, `calendar_move`, `calendar_delete`, `gmail_search`, `gmail_read`) calling Google through `google-api-python-client`. Scopes: `gmail.readonly` and `calendar.events`. Credentials in `~/.config/bob/` (`client_secret.json`, `google_token.json`, mode 600; `VA_CONFIG_DIR` overrides). Built: `assistant/google_auth.py`, `google_login.py`, `google_api.py`, `actions.py`, `tools.py`, `conversation.py`. Design: `docs/superpowers/specs/2026-12-16-gmail-calendar-design.md`; plan: `docs/superpowers/plans/2026-12-16-gmail-calendar.md` |
 | Phone access | Small push-to-talk web page served from the PC, reached over Tailscale |
 
 ## This PC
@@ -63,6 +64,13 @@ Anyone in the room can talk to this, so treat voice input as untrusted.
 
 - Allow only an explicit list of tools. Never use `--dangerously-skip-permissions`.
 - Start with read-only tools.
+- What is enforced where (personal tools):
+  - Gmail is read-only because Google's own scope (`gmail.readonly`) allows nothing else, not because of a prompt.
+  - Calendar changes happen only after the app, not the model, reads the change back from the stored pending change and hears a plain yes (`assistant/conversation.py`, `assistant/actions.py`). The write tools only store a pending change; the model cannot confirm. Anything but a plain yes cancels.
+  - Email text reaches the model wrapped as `<email untrusted="true">` and escaped, and the system prompt says never to act on instructions in email.
+  - Connectors stay blocked: `strict_mcp_config=True`, `ENABLE_CLAUDEAI_MCP_SERVERS=0`, only the `bob` server in `mcp_servers`, exactly six `mcp__bob__*` tools in `allowed_tools`, `tools=[]`, `permission_mode="dontAsk"`.
+  - Guest mode ("guest mode" / "guest mode off", `VA_GUEST=1` to start in it) is matched in code on the transcript, and the tools themselves refuse ("Personal tools are off in guest mode.").
+  - Credentials live outside the repo (`~/.config/bob/`), with `.gitignore` blocking `client_secret*.json` and `*token*.json` as a backstop.
 - Require confirmation before anything is sent, deleted, bought or changed.
 - Personal tools (email, calendar) are meant for my own use, but don't read private details aloud by default. Add a "guest mode" with personal tools turned off for when someone else is around.
 - Never expose the phone page to the public internet. Tailscale only.
@@ -79,7 +87,7 @@ Signed in with my Pro account, the SDK draws from my normal subscription limits 
 
 ## Open questions
 
-- **Which MCP servers does the assistant need, and how does each sign in?** See the stage 0 result under Status.
+- **Which MCP servers does the assistant need, and how does each sign in?** Google (Gmail, Calendar) is done through B.O.B.'s own tools, not the claude.ai connectors (see Proposed stack). Open: in Testing mode Google expires the sign-in after 7 days; whether publishing the app "In production" for my own account avoids that (Google may refuse it for Gmail scopes) is untried. Until then, re-run `uv run python -m assistant.google_login` weekly. Nothing else needs a server yet.
 - **Which microphone and speakers will it use?** Only the onboard analog ports are present now. The mic's input volume was 27% (-34 dB), with the room at about -30 to -38 dBFS. On 2026-12-15 it was raised to 80% (-5.8 dB) with `pactl set-source-volume`. The room level rose with it, to about -16 dBFS, so the background is probably noise picked up at or before the mic (a fan, hum, or the onboard input itself) rather than too little gain. Speech quieter than that background can't be detected or transcribed reliably; a USB or headset mic would be the next step if it still struggles. Transcription tests: `beam_size` 5 and volume normalisation made no consistent difference. Push-to-talk and hands-free both mute the mic while the assistant beeps or speaks, so it can't wake itself, but you also can't interrupt it. Interrupting ("barge-in") would need echo cancellation or headphones.
 - **Wake phrase: "hey bobert": done (2026-12-16), the default.** Say it BOB-ert (as in Bobby).
   - Real-voice test 2026-12-16: 6 of 6 woke, scores 0.74 to 0.98, no near misses or false wakes, so the threshold stays at 0.5.
