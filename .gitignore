@@ -18,3 +18,5 @@ voices/
 # Recordings and scratch
 *.wav
 *.raw
+client_secret*.json
+*token*.json

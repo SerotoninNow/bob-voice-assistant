@@ -1,0 +1,191 @@
+"""Thin wrappers over the Google Calendar and Gmail APIs (read mail, edit events).
+
+Only the primary calendar and read-only mail. Any expired or revoked sign-in
+surfaces as SignInNeeded; a missing event or message as NotFound.
+"""
+
+from __future__ import annotations
+
+import base64
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime
+from html.parser import HTMLParser
+
+from google.auth.exceptions import RefreshError
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+
+from . import google_auth
+from .google_auth import SignInNeeded
+
+MAX_BODY = 1500
+
+
+class NotFound(Exception):
+    """The event or message does not exist (HTTP 404/410)."""
+
+
+@dataclass
+class Event:
+    id: str
+    title: str
+    start: datetime | date
+    end: datetime | date
+    all_day: bool
+    location: str = ""
+
+
+@dataclass
+class Mail:
+    id: str
+    sender: str
+    subject: str
+    date: str
+    snippet: str
+
+
+def _rfc3339(dt: datetime) -> str:
+    # Naive datetimes are local time.
+    return (dt.astimezone() if dt.tzinfo is None else dt).isoformat()
+
+
+def _when(d: dict) -> tuple[datetime | date, bool]:
+    if "dateTime" in d:
+        dt = datetime.fromisoformat(d["dateTime"].replace("Z", "+00:00"))
+        # No offset in the string: treat as local time.
+        return (dt.astimezone() if dt.tzinfo is None else dt), False
+    return date.fromisoformat(d["date"]), True
+
+
+def _event(item: dict) -> Event:
+    start, all_day = _when(item["start"])
+    end, _ = _when(item.get("end") or item["start"])
+    return Event(item["id"], item.get("summary", "(no title)"), start, end,
+                 all_day, item.get("location", ""))
+
+
+class _Text(HTMLParser):
+    SKIP = {"script", "style", "head"}
+
+    def __init__(self):
+        super().__init__()
+        self.parts: list[str] = []
+        self._skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self._skip += 1
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data):
+        if not self._skip:
+            self.parts.append(data)
+
+
+def _html_to_text(html: str) -> str:
+    p = _Text()
+    p.feed(html)
+    return " ".join("".join(p.parts).split())
+
+
+def _decode(part: dict) -> str:
+    data = part.get("body", {}).get("data", "")
+    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
+
+
+def _find(part: dict, mime: str) -> str | None:
+    if part.get("mimeType") == mime and part.get("body", {}).get("data"):
+        return _decode(part)
+    for sub in part.get("parts", []):
+        found = _find(sub, mime)
+        if found is not None:
+            return found
+    return None
+
+
+class Google:
+    def __init__(self, credentials: Callable = google_auth.credentials,
+                 calendar_service=None, gmail_service=None):
+        self._credentials = credentials
+        self._calendar = calendar_service
+        self._gmail = gmail_service
+
+    # Services are built on first use, so importing this never needs a sign-in.
+    def _cal(self):
+        if self._calendar is None:
+            self._calendar = build("calendar", "v3", credentials=self._credentials(),
+                                   cache_discovery=False)
+        return self._calendar
+
+    def _mail(self):
+        if self._gmail is None:
+            self._gmail = build("gmail", "v1", credentials=self._credentials(),
+                                cache_discovery=False)
+        return self._gmail
+
+    def _run(self, fn):
+        """Call fn(), mapping Google failures onto our exceptions."""
+        try:
+            return fn()
+        except RefreshError as e:
+            raise SignInNeeded("Google sign-in expired or revoked") from e
+        except HttpError as e:
+            if e.resp.status in (404, 410):
+                raise NotFound(str(e)) from e
+            raise
+
+    def events(self, start: datetime, end: datetime) -> list[Event]:
+        resp = self._run(lambda: self._cal().events().list(
+            calendarId="primary", timeMin=_rfc3339(start), timeMax=_rfc3339(end),
+            singleEvents=True, orderBy="startTime").execute())
+        return [_event(i) for i in resp.get("items", [])]
+
+    def add(self, title: str, start: datetime, end: datetime, location: str = "") -> Event:
+        body = {"summary": title,
+                "start": {"dateTime": _rfc3339(start)},
+                "end": {"dateTime": _rfc3339(end)}}
+        if location:
+            body["location"] = location
+        return _event(self._run(lambda: self._cal().events().insert(
+            calendarId="primary", body=body).execute()))
+
+    def move(self, event_id: str, start: datetime, end: datetime) -> Event:
+        body = {"start": {"dateTime": _rfc3339(start)}, "end": {"dateTime": _rfc3339(end)}}
+        return _event(self._run(lambda: self._cal().events().patch(
+            calendarId="primary", eventId=event_id, body=body).execute()))
+
+    def get(self, event_id: str) -> Event:
+        return _event(self._run(lambda: self._cal().events().get(
+            calendarId="primary", eventId=event_id).execute()))
+
+    def delete(self, event_id: str) -> None:
+        self._run(lambda: self._cal().events().delete(
+            calendarId="primary", eventId=event_id).execute())
+
+    def search(self, query: str, max: int = 5) -> list[Mail]:
+        msgs = self._mail().users().messages()
+        resp = self._run(lambda: msgs.list(userId="me", q=query, maxResults=max).execute())
+        out = []
+        for ref in resp.get("messages", []):
+            m = self._run(lambda ref=ref: msgs.get(
+                userId="me", id=ref["id"], format="metadata",
+                metadataHeaders=["From", "Subject", "Date"]).execute())
+            h = {x["name"].lower(): x["value"] for x in m.get("payload", {}).get("headers", [])}
+            out.append(Mail(m.get("id", ref["id"]), h.get("from", ""), h.get("subject", ""),
+                            h.get("date", ""), m.get("snippet", "")))
+        return out
+
+    def read(self, message_id: str) -> str:
+        """Plain-text body (HTML stripped if that's all there is), at most 1,500 chars."""
+        msgs = self._mail().users().messages()
+        m = self._run(lambda: msgs.get(userId="me", id=message_id, format="full").execute())
+        payload = m.get("payload", {})
+        text = _find(payload, "text/plain")
+        if text is None:
+            html = _find(payload, "text/html")
+            text = _html_to_text(html) if html is not None else ""
+        return text[:MAX_BODY]
