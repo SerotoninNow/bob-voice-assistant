@@ -4,7 +4,7 @@ A personal voice assistant for the desktop. B.O.B. listens for a wake word, tran
 
 | Part | What it uses |
 |---|---|
-| Wake word | openWakeWord ("hey jarvis" for now), ONNX backend |
+| Wake word | openWakeWord with a custom-trained "hey bobert" model (`wakewords/`), ONNX backend |
 | Speech detection | Silero VAD |
 | Speech to text | faster-whisper `small.en`, on the CPU |
 | Brain | Claude Agent SDK, signed in with a Claude plan, no tools or connectors |
@@ -32,11 +32,11 @@ Don't set `ANTHROPIC_API_KEY`: with it, usage is billed per token instead of dra
 ## Run
 
 ```bash
-uv run python -m assistant.handsfree   # say "hey jarvis", then your request
+uv run python -m assistant.handsfree   # say "hey bobert" (BOB-ert), then your request
 uv run python -m assistant.ptt         # push-to-talk: Enter to talk, Enter to stop
 uv run python -m assistant.typed       # type, hear the reply
 uv run python -m assistant.miccheck    # live mic level and speech detection
 uv run python -m assistant.voice_compare --round 2   # compare candidate voices
 ```
 
-Settings are environment variables: `VA_MODEL`, `VA_TTS`, `VA_VOICE`, `VA_ROBOT`, `VA_PERSONA`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_MIC_GAIN`, `VA_FOLLOWUP=1`, and `VA_SHOW_COST=1` for timings and cost estimates.
+Settings are environment variables: `VA_MODEL`, `VA_TTS`, `VA_VOICE`, `VA_ROBOT`, `VA_PERSONA`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_MIC_GAIN`, `VA_FOLLOWUP=1`, and `VA_SHOW_COST=1` for wake scores (near misses included), timings and cost estimates. `VA_WAKEWORD=hey_jarvis_v0.1` switches back to the stock wake word.

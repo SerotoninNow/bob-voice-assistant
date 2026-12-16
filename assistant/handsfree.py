@@ -84,7 +84,11 @@ def record_request(mic: MicStream, vad: SpeechDetector, noise_db: float,
     return to_float(frames)
 
 
-def wait_for_wake(mic: MicStream, wake: WakeWord, noise: collections.deque) -> None:
+NEAR_MISS = 0.1  # with VA_SHOW_COST, report wake scores this high that didn't trigger
+
+
+def wait_for_wake(mic: MicStream, wake: WakeWord, noise: collections.deque, show: bool = False) -> None:
+    peak = 0.0  # highest score in the current run of frames above NEAR_MISS
     while not STOP.is_set():
         try:
             f = mic.get(timeout=0.5)
@@ -93,6 +97,12 @@ def wait_for_wake(mic: MicStream, wake: WakeWord, noise: collections.deque) -> N
         noise.append(level_db(f.astype(np.float32) / 32768.0))
         if wake.heard(f):
             return
+        if wake.last_score >= NEAR_MISS:
+            peak = max(peak, wake.last_score)
+        elif peak:
+            if show:
+                print(f"  [near miss: wake score {peak:.2f}, needs {wake.threshold:.2f}]", flush=True)
+            peak = 0.0
 
 
 async def main() -> None:
@@ -117,7 +127,7 @@ async def main() -> None:
             listen_without_wake = False
             while True:
                 if not listen_without_wake:
-                    await asyncio.to_thread(wait_for_wake, mic, wake, noise)
+                    await asyncio.to_thread(wait_for_wake, mic, wake, noise, show)
                     if STOP.is_set():
                         break
                     if show:

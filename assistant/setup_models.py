@@ -4,7 +4,8 @@ Run once after cloning:  uv run python -m assistant.setup_models
 - Kokoro model and voices           -> voices/kokoro/ (about 350 MB, GitHub thewh1teagle/kokoro-onnx)
 - Piper voice en_US-lessac-medium   -> voices/   (about 60 MB, Hugging Face rhasspy/piper-voices)
 - faster-whisper small.en           -> models/   (about 470 MB, Hugging Face Systran)
-- openWakeWord hey_jarvis + feature and VAD models -> models/wakeword/ (a few MB, GitHub releases)
+- openWakeWord feature and VAD models, plus the stock hey_jarvis wake word, -> models/wakeword/
+  (a few MB, GitHub releases). The hey_bobert wake word is trained locally and kept in wakewords/.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ KOKORO_RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/
 def main() -> None:
     from .stt import DEFAULT_MODEL as STT_MODEL
     from .tts import DEFAULT_VOICE, KOKORO_DIR, KOKORO_MODEL, KOKORO_VOICES, VOICES_DIR
-    from .wake import DEFAULT_WAKEWORD, WAKE_DIR
+    from .wake import WAKE_DIR
 
     print("Kokoro model and voices...")
     KOKORO_DIR.mkdir(parents=True, exist_ok=True)
@@ -39,10 +40,9 @@ def main() -> None:
     WhisperModel(STT_MODEL, device="cpu", compute_type="int8",
                  download_root=str(ROOT / "models"))
 
-    print(f"openWakeWord {DEFAULT_WAKEWORD}...")
+    print("openWakeWord feature models, VAD and stock hey_jarvis...")
     import openwakeword.utils
-    openwakeword.utils.download_models(
-        model_names=[DEFAULT_WAKEWORD.split("_v")[0]], target_directory=str(WAKE_DIR))
+    openwakeword.utils.download_models(model_names=["hey_jarvis"], target_directory=str(WAKE_DIR))
     for f in WAKE_DIR.glob("*.tflite"):  # we use the ONNX versions only
         f.unlink()
 
