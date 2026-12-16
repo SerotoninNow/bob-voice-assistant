@@ -232,3 +232,26 @@ def test_scopes_exact():
     assert google_auth.SCOPES == [
         "https://www.googleapis.com/auth/gmail.readonly",
         "https://www.googleapis.com/auth/calendar.events"]
+
+
+@pytest.mark.parametrize("html", [
+    "<p>Hi</p><p>there</p>", "<div>Hi</div><div>there</div>", "Hi<br>there",
+    "<table><tr><td>Hi</td><td>there</td></tr></table>", "<ul><li>Hi</li><li>there</li></ul>",
+    "<h1>Hi</h1><h2>there</h2>"])
+def test_read_html_blocks_do_not_run_together(html):
+    msg = {"payload": {"mimeType": "text/html", "body": {"data": b64(html)}}}
+    g, _ = make({"messages.get": msg})
+    assert g.read("m1") == "Hi there"
+
+
+def test_get_cancelled_event_raises_NotFound():
+    g, _ = make({"events.get": {"id": "e1", "status": "cancelled"}})
+    with pytest.raises(NotFound):
+        g.get("e1")
+
+
+def test_move_event_without_start_raises_NotFound():
+    g, _ = make({"events.patch": {"id": "e1", "status": "cancelled"}})
+    with pytest.raises(NotFound):
+        g.move("e1", datetime(2026, 12, 18, 16, tzinfo=timezone.utc),
+               datetime(2026, 12, 18, 17, tzinfo=timezone.utc))

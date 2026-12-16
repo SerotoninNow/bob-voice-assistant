@@ -59,6 +59,9 @@ def _when(d: dict) -> tuple[datetime | date, bool]:
 
 
 def _event(item: dict) -> Event:
+    # A deleted event can come back as 200 with status "cancelled" and no times.
+    if item.get("status") == "cancelled" or "start" not in item:
+        raise NotFound(f"event {item.get('id', '?')} is cancelled or deleted")
     start, all_day = _when(item["start"])
     end, _ = _when(item.get("end") or item["start"])
     return Event(item["id"], item.get("summary", "(no title)"), start, end,
@@ -67,6 +70,7 @@ def _event(item: dict) -> Event:
 
 class _Text(HTMLParser):
     SKIP = {"script", "style", "head"}
+    BREAKS = {"p", "div", "br", "tr", "td", "th", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
 
     def __init__(self):
         super().__init__()
@@ -74,10 +78,14 @@ class _Text(HTMLParser):
         self._skip = 0
 
     def handle_starttag(self, tag, attrs):
+        if tag in self.BREAKS:
+            self.parts.append(" ")  # blocks must not run together
         if tag in self.SKIP:
             self._skip += 1
 
     def handle_endtag(self, tag):
+        if tag in self.BREAKS:
+            self.parts.append(" ")
         if tag in self.SKIP and self._skip:
             self._skip -= 1
 
