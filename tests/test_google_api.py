@@ -255,3 +255,61 @@ def test_move_event_without_start_raises_NotFound():
     with pytest.raises(NotFound):
         g.move("e1", datetime(2026, 12, 18, 16, tzinfo=timezone.utc),
                datetime(2026, 12, 18, 17, tzinfo=timezone.utc))
+
+
+@pytest.fixture
+def new_york(monkeypatch):
+    import time
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_timed_events_convert_to_local_time(new_york):
+    item = {**TIMED, "start": {"dateTime": "2026-12-18T15:00:00+09:00"},
+            "end": {"dateTime": "2026-12-18T16:00:00+09:00"}}
+    g, _ = make({"events.get": item})
+    ev = g.get("e1")
+    assert (ev.start.hour, ev.start.day) == (1, 18)  # 06:00 UTC is 01:00 in New York
+    assert ev.start.utcoffset() == datetime(2026, 12, 18).astimezone().utcoffset()
+
+
+def _fresh_build_setup(monkeypatch, first_error):
+    """build() hands out a service per credentials; the first one fails with first_error."""
+    creds_made = []
+
+    def credentials():
+        creds_made.append(f"creds{len(creds_made) + 1}")
+        return creds_made[-1]
+
+    built = []
+
+    def fake_build(name, version, credentials, cache_discovery):
+        built.append(credentials)
+        result = first_error if credentials == "creds1" else {"items": []}
+        return FakeResource([], {"events.list": result})
+
+    monkeypatch.setattr("assistant.google_api.build", fake_build)
+    return Google(credentials=credentials), built
+
+
+@pytest.mark.parametrize("error", [RefreshError("revoked"), http_error(401)])
+def test_after_sign_in_lapses_next_call_uses_fresh_credentials(monkeypatch, error):
+    g, built = _fresh_build_setup(monkeypatch, error)
+    now = datetime.now(timezone.utc)
+    with pytest.raises(google_auth.SignInNeeded):
+        g.events(now, now)
+    # The user re-runs google_login; the running app picks up the new token.
+    assert g.events(now, now) == []
+    assert built == ["creds1", "creds2"]
+
+
+def test_google_login_without_client_secret_says_where_to_put_it(cfg, capsys):
+    from assistant import google_login
+    with pytest.raises(SystemExit) as exc:
+        google_login.main()
+    assert exc.value.code != 0
+    msg = str(exc.value.code)
+    assert str(google_auth.client_secret_path()) in msg and "Traceback" not in msg

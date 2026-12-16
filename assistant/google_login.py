@@ -6,7 +6,11 @@ from . import google_auth
 
 
 def main() -> None:
-    google_auth.login()
+    try:
+        google_auth.login()
+    except FileNotFoundError:
+        raise SystemExit(f"No Google client secret found. Put your client_secret.json at "
+                         f"{google_auth.client_secret_path()} (see README, Google), then run this again.")
     print(f"Signed in. Token saved to {google_auth.token_path()}")
 
 

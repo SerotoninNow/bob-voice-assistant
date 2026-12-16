@@ -53,8 +53,9 @@ def _rfc3339(dt: datetime) -> str:
 def _when(d: dict) -> tuple[datetime | date, bool]:
     if "dateTime" in d:
         dt = datetime.fromisoformat(d["dateTime"].replace("Z", "+00:00"))
-        # No offset in the string: treat as local time.
-        return (dt.astimezone() if dt.tzinfo is None else dt), False
+        # Always this PC's local time (an offset-less string is local already), so
+        # read-backs and listings never speak another zone's clock.
+        return dt.astimezone(), False
     return date.fromisoformat(d["date"]), True
 
 
@@ -139,12 +140,24 @@ class Google:
         """Call fn(), mapping Google failures onto our exceptions."""
         try:
             return fn()
+        except SignInNeeded:
+            self._forget_services()
+            raise
         except RefreshError as e:
+            self._forget_services()
             raise SignInNeeded("Google sign-in expired or revoked") from e
         except HttpError as e:
+            if e.resp.status == 401:
+                self._forget_services()
+                raise SignInNeeded("Google rejected the sign-in") from e
             if e.resp.status in (404, 410):
                 raise NotFound(str(e)) from e
             raise
+
+    def _forget_services(self) -> None:
+        # Built with credentials that no longer work: build again on next use, so a
+        # fresh google_login takes effect without restarting B.O.B.
+        self._calendar = self._gmail = None
 
     def events(self, start: datetime, end: datetime) -> list[Event]:
         resp = self._run(lambda: self._cal().events().list(
