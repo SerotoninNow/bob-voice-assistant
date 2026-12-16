@@ -1,0 +1,106 @@
+"""Pending calendar changes: confirmation wording, yes/no detection, execution.
+
+A change is only made by execute(), which the conversation layer calls after
+is_yes() accepts the user's answer to confirm_question().
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Literal
+
+from .google_api import Google, NotFound
+from .google_auth import SignInNeeded
+
+CANCEL_MESSAGE = "Okay, I didn't change anything."
+
+_YES = re.compile(
+    r"(?:yes|yeah|yep|yup|sure|do it|go ahead|add it|move it|delete it|confirm|okay|ok|please do)"
+    r"(?:\W+please)?\W*",
+    re.IGNORECASE,
+)
+_NO = re.compile(r"(?:no|nope|cancel|don'?t|stop|never mind)(?:\W+please)?\W*", re.IGNORECASE)
+
+
+@dataclass
+class Pending:
+    kind: Literal["add", "move", "delete"]
+    title: str
+    start: datetime | date
+    end: datetime | date
+    event_id: str | None = None
+    location: str = ""
+
+
+def is_yes(text: str) -> bool:
+    return _YES.fullmatch(text.strip().replace("’", "'")) is not None
+
+
+def is_no(text: str) -> bool:
+    return _NO.fullmatch(text.strip().replace("’", "'")) is not None
+
+
+def _parts(dt: datetime) -> tuple[str, str | None]:
+    """Spoken time and its am/pm (None for noon and midnight)."""
+    if dt.hour == 12 and dt.minute == 0:
+        return "noon", None
+    if dt.hour == 0 and dt.minute == 0:
+        return "midnight", None
+    h = dt.hour % 12 or 12
+    num = f"{h}:{dt.minute:02d}" if dt.minute else str(h)
+    return num, "am" if dt.hour < 12 else "pm"
+
+
+def say_time(dt: datetime) -> str:
+    num, ap = _parts(dt)
+    return num if ap is None else f"{num} {ap}"
+
+
+def _say_range(start: datetime | date, end: datetime | date) -> str:
+    if not isinstance(start, datetime):
+        return "all day"
+    s_num, s_ap = _parts(start)
+    if not isinstance(end, datetime):
+        return say_time(start)
+    e_num, e_ap = _parts(end)
+    if s_ap is not None and s_ap == e_ap:
+        return f"{s_num} to {e_num} {e_ap}"
+    return f"{say_time(start)} to {say_time(end)}"
+
+
+def _say_day(d: datetime | date) -> str:
+    return f"{d:%A} {d.day} {d:%B}"
+
+
+def _phrase(p: Pending, verb: str) -> str:
+    when = f"{_say_day(p.start)}, {_say_range(p.start, p.end)}"
+    if p.kind == "move":
+        return f"{verb} {p.title} to {when}"
+    return f"{verb} {p.title}, {when}"
+
+
+def confirm_question(p: Pending) -> str:
+    verb = {"add": "Add", "move": "Move", "delete": "Delete"}[p.kind]
+    return f"{_phrase(p, verb)}? Say yes to confirm."
+
+
+def done_message(p: Pending) -> str:
+    verb = {"add": "Added", "move": "Moved", "delete": "Deleted"}[p.kind]
+    return f"{_phrase(p, verb)}."
+
+
+def execute(p: Pending, google: Google) -> str:
+    try:
+        if p.kind == "add":
+            google.add(p.title, p.start, p.end, p.location)
+        elif p.kind == "move":
+            google.move(p.event_id, p.start, p.end)
+        else:
+            google.delete(p.event_id)
+    except NotFound:
+        return "I couldn't find that event."
+    except SignInNeeded:
+        return "I need you to sign in to Google again."
+    return done_message(p)
