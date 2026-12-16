@@ -103,3 +103,22 @@ Write tools: `calendar_add(title, start, end, location?)`, `calendar_move(event_
 - How many emails a search returns by default (suggest 5) and the body trim length (suggest about 1,500 characters).
 - Unit tests with the Google API mocked, covering confirmation (yes, no, other, silence), guest mode, the token-expired message, and the time prefix. Then a live test with the user's account.
 - Docs: README setup steps for Google, CLAUDE.md status and Safety.
+
+## Addendum (2026-12-16): two Google accounts
+
+Approved in conversation: a school account (email and calendar) and a personal account (calendar only). New events go on personal by default.
+
+- **Accounts:** defined in one place in code. `school` has scopes `gmail.readonly` + `calendar.events`; `personal` has `calendar.events` only. Each has its own token in the config folder (`google_token_school.json`, `google_token_personal.json`, mode 600). The old single `google_token.json` is dropped (it was never created). Sign in with `uv run python -m assistant.google_login school` (or `personal`). With no argument it prints the account names.
+- **Default calendar for new events:** `personal`, overridable with `VA_DEFAULT_CALENDAR`.
+- **Reading calendars:** `calendar_events` merges both accounts (optionally one, via a `calendar` argument) and tags each line with its calendar. If one account's sign-in has lapsed, its events are left out and the result says which account needs signing in again; the other account's events are still listed.
+- **Event ids** given to the model carry the account (`personal:abc123`), so move and delete always act on the right account. An id with an unknown or missing account prefix is "I couldn't find that event."
+- **Adding:** `calendar_add` takes an optional `calendar` argument (default from above). An unknown calendar name is rejected with a short result naming the valid ones.
+- **Email** tools use the account(s) with email access (school). If none has email, the tools say email isn't set up.
+- **Read-back and done messages name the calendar**, for example "Add Dentist to your personal calendar, Friday 18 December, 3 to 4 pm? Say yes to confirm.", "Delete Lecture from your school calendar, …", "Move Lecture on your school calendar to …", "Added Dentist to your personal calendar, …". Outcome notes to the brain include the calendar.
+- **Sign-in message names the account:** "I need you to sign in to your school Google account again."
+- **Everything else is unchanged:** the plain-yes rule, guest mode, untrusted wrapping, connector lockdown and the six tools.
+- **Setup notes for the README:**
+  - Create the Cloud project with the personal account (schools often don't allow students to create projects).
+  - Add both addresses as test users.
+  - Sign in twice.
+  - A school admin may block third-party or unverified apps, or Gmail access. If so, the school sign-in fails and the personal calendar still works.
