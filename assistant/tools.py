@@ -7,6 +7,7 @@ asks the user and makes the change after a plain yes. Nothing here changes Googl
 from __future__ import annotations
 
 from dataclasses import dataclass
+from html import escape
 from datetime import date, datetime, timedelta
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
@@ -109,11 +110,12 @@ def make_tools(state: ToolState) -> list:
         mails = state.google.search(a["query"], int(a.get("max", 5)))
         if not mails:
             return "No matching email."
-        lines = [f"From {m.sender}, subject {m.subject}, {m.date}: {m.snippet} (id {m.id})" for m in mails]
+        lines = [escape(f"From {m.sender}, subject {m.subject}, {m.date}: {m.snippet} (id {m.id})",
+                        quote=False) for m in mails]
         return '<email untrusted="true">\n' + "\n".join(lines) + "\n</email>"
 
     def read(a):
-        return f'<email untrusted="true">{state.google.read(a["message_id"])}</email>'
+        return f'<email untrusted="true">{escape(state.google.read(a["message_id"]), quote=False)}</email>'
 
     specs = [
         ("calendar_events", "List calendar events between two times, with their ids.", events,
