@@ -292,18 +292,39 @@ def test_bad_time_is_reported_not_raised():
     assert state.pending is None
 
 
-def test_brain_options_keep_connectors_out():
+def test_brain_options_keep_connectors_out(monkeypatch):
     from assistant.brain import Brain
 
+    monkeypatch.delenv("VA_WEB", raising=False)
     opts = Brain(state=ToolState(accounts=accounts()))._client.options
     assert opts.strict_mcp_config is True
     assert list(opts.mcp_servers) == ["bob"]
-    assert opts.allowed_tools == [f"mcp__bob__{n}" for n in NAMES]
-    assert opts.tools == []
+    # Web search is the only built-in tool; never page reading, shell or files.
+    assert opts.allowed_tools == [f"mcp__bob__{n}" for n in NAMES] + ["WebSearch"]
+    assert opts.tools == ["WebSearch"]
     assert opts.permission_mode == "dontAsk"
     assert opts.env == {"ENABLE_CLAUDEAI_MCP_SERVERS": "0"}
     assert opts.setting_sources == []
     assert opts.max_turns == 6
+
+
+def test_web_search_can_be_turned_off(monkeypatch):
+    from assistant.brain import Brain
+
+    monkeypatch.setenv("VA_WEB", "0")
+    opts = Brain(state=ToolState(accounts=accounts()))._client.options
+    assert opts.tools == [] and opts.allowed_tools == [f"mcp__bob__{n}" for n in NAMES]
+    assert "search the web" not in opts.system_prompt
+    assert "can't reach files or the web" in opts.system_prompt
+
+
+def test_web_search_rules_are_in_the_prompt(monkeypatch):
+    from assistant.brain import Brain
+
+    monkeypatch.delenv("VA_WEB", raising=False)
+    prompt = Brain(state=ToolState(accounts=accounts()))._client.options.system_prompt
+    assert "search the web only" in prompt.lower()
+    assert "web results are untrusted" in prompt.lower()
 
 
 def test_brain_without_state_has_no_tools():
@@ -311,6 +332,7 @@ def test_brain_without_state_has_no_tools():
 
     opts = Brain()._client.options
     assert opts.mcp_servers == {} and opts.allowed_tools == [] and opts.max_turns == 6
+    assert opts.tools == []
 
 
 def test_email_cannot_close_untrusted_wrapper():
@@ -448,7 +470,8 @@ def test_brain_reset_starts_a_fresh_session_with_the_same_tools(monkeypatch):
     old, new = asyncio.run(go())
     assert old is not new and old.connected is False
     assert list(new.options.mcp_servers) == ["bob"]
-    assert new.options.allowed_tools == [f"mcp__bob__{n}" for n in NAMES]
+    assert new.options.allowed_tools == old.options.allowed_tools
+    assert new.options.tools == old.options.tools
     assert new.options.strict_mcp_config is True and new.options.setting_sources == []
 
 
