@@ -7,7 +7,8 @@ from assistant.google_api import Event, Mail, NotFound
 from assistant.google_auth import SignInNeeded
 from assistant.tools import ToolState, make_server, make_tools
 
-NAMES = ["calendar_events", "calendar_add", "calendar_move", "calendar_delete", "gmail_search", "gmail_read"]
+PERSONAL = ["calendar_events", "calendar_add", "calendar_move", "calendar_delete", "gmail_search", "gmail_read"]
+NAMES = PERSONAL + ["weather"]
 ARGS = {
     "calendar_events": {"start": "2026-12-18T00:00", "end": "2026-12-19T00:00"},
     "calendar_add": {"title": "Dentist", "start": "2026-12-18T15:00"},
@@ -68,14 +69,26 @@ def school_events():
             Event("e1", "Exam", datetime(2026, 12, 18, 17), datetime(2026, 12, 18, 18), False)]
 
 
+def fake_weather(error=None):
+    calls = []
+
+    def forecast(place):
+        calls.append(place)
+        if error:
+            raise error
+        return f"{place}. Now: 23°F, clear & calm, wind 6 mph."
+    forecast.calls = calls
+    return forecast
+
+
 def accounts():
     return {"school": FakeGoogle("school", school_events()),
             "personal": FakeGoogle("personal", personal_events())}
 
 
-def setup(guest=False, accts=None):
+def setup(guest=False, accts=None, weather=None):
     accts = accounts() if accts is None else accts
-    state = ToolState(accounts=accts, guest=guest)
+    state = ToolState(accounts=accts, guest=guest, weather=weather or fake_weather())
     tools = {t.name: t for t in make_tools(state)}
     return accts, state, tools
 
@@ -99,10 +112,10 @@ def test_server_names():
     assert names == [f"mcp__bob__{n}" for n in NAMES]
 
 
-def test_guest_mode_refuses_every_tool():
+def test_guest_mode_refuses_every_personal_tool():
     accts, state, tools = setup(guest=True)
     assert set(tools) == set(NAMES)
-    for n in NAMES:
+    for n in PERSONAL:
         assert "Personal tools are off in guest mode." in run(tools, n)
     assert state.pending is None and all(g.calls == [] for g in accts.values())
 
@@ -489,3 +502,63 @@ def test_system_prompt_explains_the_two_accounts():
     assert "New events go on the personal calendar unless the user names one" in p
     assert "personal:abc123" in p  # ids carry their account
     assert "Email is the school account" in p
+
+
+@pytest.fixture
+def no_home(monkeypatch):
+    monkeypatch.delenv("VA_HOME_PLACE", raising=False)
+
+
+def test_weather_for_a_named_place(no_home):
+    w = fake_weather()
+    _, _, tools = setup(weather=w)
+    out = run(tools, "weather", {"place": "Chicago"})
+    assert w.calls == ["Chicago"]
+    assert out == '<weather untrusted="true">Chicago. Now: 23°F, clear &amp; calm, wind 6 mph.</weather>'
+
+
+def test_weather_uses_home_place(monkeypatch):
+    monkeypatch.setenv("VA_HOME_PLACE", "Flint, Michigan")
+    w = fake_weather()
+    _, _, tools = setup(weather=w)
+    run(tools, "weather", {})
+    run(tools, "weather", {"place": "  "})
+    assert w.calls == ["Flint, Michigan", "Flint, Michigan"]
+
+
+def test_weather_without_place_or_home_asks(no_home):
+    w = fake_weather()
+    _, _, tools = setup(weather=w)
+    assert "ask the user which place" in run(tools, "weather", {}).lower()
+    assert w.calls == []
+
+
+def test_weather_works_in_guest_mode(no_home):
+    w = fake_weather()
+    _, _, tools = setup(guest=True, weather=w)
+    assert "Now:" in run(tools, "weather", {"place": "Chicago"})
+
+
+def test_weather_errors_are_spoken(no_home):
+    from assistant.weather import WeatherError
+    _, _, tools = setup(weather=fake_weather(WeatherError("not found")))
+    assert run(tools, "weather", {"place": "Nowhereville"}) == "I couldn't find a place called 'Nowhereville'."
+    _, _, tools = setup(weather=fake_weather(WeatherError("unreachable")))
+    assert run(tools, "weather", {"place": "Chicago"}) == "I couldn't get the weather right now."
+    _, _, tools = setup(weather=fake_weather(RuntimeError("boom")))
+    assert run(tools, "weather", {"place": "Chicago"}) == "I couldn't get the weather right now."
+
+
+def test_weather_place_is_capped(no_home):
+    w = fake_weather()
+    _, _, tools = setup(weather=w)
+    run(tools, "weather", {"place": "x" * 500})
+    assert len(w.calls[0]) == 80
+
+
+def test_prompt_sends_weather_to_the_weather_tool(monkeypatch):
+    from assistant.brain import Brain
+    monkeypatch.setenv("VA_HOME_PLACE", "Flint, Michigan")
+    prompt = Brain(state=ToolState(accounts=accounts()))._client.options.system_prompt
+    assert "use the weather tool" in prompt.lower() and "never web search" in prompt.lower()
+    assert "Flint, Michigan" not in prompt  # the tool knows the home place; no need to repeat it

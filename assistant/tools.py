@@ -11,7 +11,9 @@ one. Email uses the account with email access (school).
 
 from __future__ import annotations
 
+import asyncio
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from html import escape
 from datetime import date, datetime, time, timedelta
@@ -21,10 +23,14 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 from .actions import NOT_FOUND, Pending, say_time, sign_in_message
 from .google_api import Event, Google, NotFound
 from .google_auth import ACCOUNTS, DEFAULT_CALENDAR, SignInNeeded
+from .weather import MAX_PLACE, WeatherError
+from .weather import forecast as _forecast
 
 GUEST_MESSAGE = "Personal tools are off in guest mode."
 UNREACHABLE_MESSAGE = "I couldn't reach Google right now."
 NO_EMAIL_MESSAGE = "Email isn't set up."
+WEATHER_UNREACHABLE = "I couldn't get the weather right now."
+NO_PLACE_MESSAGE = "No place was given and no home place is set. Ask the user which place."
 NOT_DONE = ("Not done yet. The app will read this change back to the user and ask for a yes. "
             "Say nothing more in this reply.")
 REPLACED = " Only one change at a time; this replaced the earlier one."
@@ -36,6 +42,7 @@ class ToolState:
     accounts: dict[str, Google] = field(default_factory=dict)  # account name -> its Google
     guest: bool = False
     pending: Pending | None = None
+    weather: Callable[[str], str] = _forecast  # place -> forecast text (Open-Meteo)
 
 
 def default_calendar() -> str:
@@ -212,7 +219,25 @@ def make_tools(state: ToolState) -> list:
         ("gmail_read", "Read the plain-text body of one email by id.", read,
          _obj({"message_id": _S}, ["message_id"])),
     ]
-    return [tool(n, d, schema)(guarded(fn)) for n, d, fn, schema in specs]
+    # Weather isn't personal: it works in guest mode too, and talks only to Open-Meteo.
+    async def weather(args: dict) -> dict:
+        place = (args.get("place") or "").strip() or os.environ.get("VA_HOME_PLACE", "").strip()
+        if not place:
+            return _text(NO_PLACE_MESSAGE)
+        place = place[:MAX_PLACE]
+        try:
+            text = await asyncio.to_thread(state.weather, place)
+        except WeatherError as e:
+            if str(e) == "not found":
+                return _text(f"I couldn't find a place called {escape(place, quote=False)!r}.")
+            return _text(WEATHER_UNREACHABLE)
+        except Exception:
+            return _text(WEATHER_UNREACHABLE)
+        return _text(f'<weather untrusted="true">{escape(text, quote=False)}</weather>')
+
+    weather_tool = tool("weather", "Current weather and a 7-day forecast (°F, mph) for a place; "
+                        "leave place empty for the user's home.", _obj({"place": _S}, []))(weather)
+    return [tool(n, d, schema)(guarded(fn)) for n, d, fn, schema in specs] + [weather_tool]
 
 
 def make_server(state: ToolState):

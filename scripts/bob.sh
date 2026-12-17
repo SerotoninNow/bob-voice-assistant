@@ -13,6 +13,10 @@ if [ "$1" != "--inside" ]; then
     exec konsole --hide-menubar -p tabtitle="B.O.B." -e "$0" --inside
 fi
 
+# Personal settings kept out of git, e.g. VA_HOME_PLACE="Flint, Michigan".
+ENV_FILE="${VA_CONFIG_DIR:-$HOME/.config/bob}/env"
+if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+
 exec 9>"$LOCK"
 flock -n 9 || { echo "B.O.B. is already running."; sleep 3; exit 0; }
 uv run python -m assistant.handsfree
