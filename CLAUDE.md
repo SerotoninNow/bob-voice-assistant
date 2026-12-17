@@ -12,6 +12,7 @@ Run:
 - Stage 3, hands-free: `uv run python -m assistant.handsfree` (say "hey bobert", then the request; after a reply it listens 5 s for a follow-up without the wake word, on by default, `VA_FOLLOWUP=0` turns it off; saying "thanks" or "all set" then ends it with no reply).
 - Stage 2, push-to-talk: `uv run python -m assistant.ptt` (Enter to talk, Enter to stop, or type).
 - Stage 1, typed: `uv run python -m assistant.typed`.
+- From the taskbar or at login: `scripts/install-launcher.sh --autostart` adds a menu entry and a KDE autostart entry for `scripts/bob.sh` (hands-free in a Konsole window, one copy at a time via a lock in `$XDG_RUNTIME_DIR`).
 - Mic check: `uv run python -m assistant.miccheck` shows the live input level and whether the voice detector hears speech.
 - `VA_SHOW_COST=1` shows wake score (and near misses at 0.1 or above that did not trigger), timing, room and speech level, and cost per turn.
 

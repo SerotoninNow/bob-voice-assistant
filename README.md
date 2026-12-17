@@ -49,6 +49,14 @@ After a reply, B.O.B. listens for 5 seconds for a follow-up without the wake wor
 
 Settings are environment variables: `VA_MODEL`, `VA_TTS`, `VA_VOICE`, `VA_ROBOT`, `VA_PERSONA`, `VA_STT_MODEL`, `VA_WAKEWORD`, `VA_WAKE_THRESHOLD`, `VA_WAKE_REPLY` (said when woken, default "Yes, Serro?"; empty for a beep), `VA_VAD_THRESHOLD`, `VA_SPEECH_GATE_DB`, `VA_END_SILENCE` (seconds of quiet that end a request, default 1.2), `VA_MIC_GAIN`, `VA_FOLLOWUP` (follow-ups without the wake word, on by default; `0` turns it off), `VA_GUEST=1` (start in guest mode), `VA_DEFAULT_CALENDAR` (where new events go: `personal`, the default, or `school`), `VA_CONFIG_DIR` (where the Google files live, default `~/.config/bob`), and `VA_SHOW_COST=1` for wake scores (near misses included), timings and cost estimates. `VA_WAKEWORD=hey_jarvis_v0.1` switches back to the stock wake word.
 
+## Taskbar and login
+
+```bash
+scripts/install-launcher.sh --autostart
+```
+
+This adds "B.O.B." to the application menu and starts it when you log in, in its own Konsole window (close the window or press Ctrl-C to stop it). To pin it, find B.O.B. in the menu, right-click it and choose "Pin to Task Manager". Only one copy runs at a time; launching it again while it runs just shows "Already running." `scripts/install-launcher.sh --no-autostart` stops the start at login. If the project folder moves, run the installer again.
+
 ## Google (email and calendar)
 
 B.O.B. uses two Google accounts: `school` (read-only Gmail and calendar events) and `personal` (calendar events only).
